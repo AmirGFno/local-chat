@@ -2,7 +2,9 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    # Feature branches get the same checks, so a PR is validated before it is
+    # merged (workflow_dispatch is not available to every automation token).
+    branches: [main, 'arena/**']
   workflow_dispatch:
 
 env:
