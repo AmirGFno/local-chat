@@ -536,24 +536,26 @@ class _Win32 {
   static final DynamicLibrary _lib = DynamicLibrary.open('kernel32.dll');
 
   static final _CreateProcessW _createProcess =
-      _lib.lookupFunction<_CreateProcessW>('CreateProcessW');
+      _lib.lookupFunction<_CreateProcessW, Uint32>('CreateProcessW');
   static final _CreateFileW _createFile =
-      _lib.lookupFunction<_CreateFileW>('CreateFileW');
+      _lib.lookupFunction<_CreateFileW, Uint64>('CreateFileW');
   static final _SetHandleInformation _setHandleInformation =
-      _lib.lookupFunction<_SetHandleInformation>('SetHandleInformation');
+      _lib.lookupFunction<_SetHandleInformation, Uint32>('SetHandleInformation');
   static final _CloseHandle _closeHandle =
-      _lib.lookupFunction<_CloseHandle>('CloseHandle');
+      _lib.lookupFunction<_CloseHandle, Uint32>('CloseHandle');
   static final _WaitForSingleObject _waitForSingleObject =
-      _lib.lookupFunction<_WaitForSingleObject>('WaitForSingleObject');
+      _lib.lookupFunction<_WaitForSingleObject, Uint32>('WaitForSingleObject');
   static final _GetLastError _getLastError =
-      _lib.lookupFunction<_GetLastError>('GetLastError');
+      _lib.lookupFunction<_GetLastError, Uint32>('GetLastError');
   static final _TerminateProcess _terminateProcess =
-      _lib.lookupFunction<_TerminateProcess>('TerminateProcess');
+      _lib.lookupFunction<_TerminateProcess, Uint32>('TerminateProcess');
 
   static int openFile(String path) {
-    final u16 = _toUtf16(path);
+    final u16 = malloc.allocate<Uint16>(path.length + 1);
+    final typed = u16.asTypedList(path.length + 1);
+    typed.setAll(0, [...path.codeUnits, 0]);
     final handle = _createFile(
-      u16.ptr,
+      u16,
       0x40000000 as Uint32, // GENERIC_WRITE
       0x7 as Uint32, // FILE_SHARE_READ | FILE_SHARE_WRITE
       Pointer.null,
@@ -561,7 +563,7 @@ class _Win32 {
       0x80 as Uint32, // FILE_ATTRIBUTE_NORMAL
       0 as Uint64,
     );
-    // u16 is a plain Uint16List (not malloc memory): the GC collects it.
+    malloc.free(u16);
     // INVALID_HANDLE_VALUE (-1) means the file could not be opened.
     return handle == 0xFFFFFFFFFFFFFFFF ? 0 : handle;
   }
