@@ -1,4 +1,4 @@
-# چت محلی (Flutter + WebSocket + E2EE)
+# L Chat (Flutter + WebSocket + E2EE)
 
 یک اپ چت برای ویندوز و اندروید که به سرور WebSocket در شبکهٔ محلی (LAN) وصل می‌شود.
 روم بسازید، وارد روم‌های فعال شوید و زنده گفتگو کنید. پیام‌ها **سرتاسری رمزنگاری** می‌شوند:
@@ -180,7 +180,10 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 
 - **تم هکری:** پس‌زمینهٔ سیاه-سبز، لهجهٔ سبز نئونی با سایهٔ درخشان، فونت JetBrains Mono، شبکهٔ متحرک و خط‌های اسکن.
 - **تم تمیز:** پس‌زمینهٔ روشن، آبی حرفه‌ای، کارت‌ها و سایه‌های ملایم.
+- **تم شیشه‌ای (Glass، شبیه iOS):** شفق قطبی رنگی (آبی/بنفش/صورتی/نعنایی) با orbهای نورانی پشت همه‌چیز، و روی آن شیشهٔ مات واقعی با `BackdropFilter`، حاشیهٔ نازک روشن، highlight داخلی و سایهٔ نرم؛ گوشه‌های گرد بزرگ، هدر/حباب/کارت/منو/دیالوگ/فیلد ورودی همه با یک زبان. حباب پیام خودی آبی iOS با متن سفید و حباب دیگران شیشهٔ سفید است. منوها و دیالوگ‌ها با رنگ **مات** (blend پالت روی پس‌زمینه) کشیده می‌شوند، پس هیچ متنی از لایهٔ زیر دیده نمی‌شود.
+- **تم تلگرام:** هدر آبی `#2AABEE`، حباب خودی سبز روشن کلاسیک تلگرام (`#EFFDDE`)، حباب دیگران سفید، گوشه‌های نامتقارن، تیک‌ها و فیلد ورودی تلگرامی. پس‌زمینه‌ها: **آسمان آبی، نعنایی، یاسی، غروب، شب آبی و خاکستری روشن** — هر کدام یک گرادیان نرم + الگوی **doodle کم‌رنگ تلگرام** (هواپیما، ستاره، قلب، ابر، برگ، حباب، نت) و نسخهٔ تیره. پیش‌فرض تلگرام = آسمان آبی.
 - **زبان:** فارسی (RTL) و انگلیسی (LTR). انتخاب زبان با فرمت ساعت و جهت متن اعمال می‌شود.
+- **برچسب پس‌زمینه‌ها:** همهٔ شناسه‌ها (`bg_aurora`, `bg_tg_sky`, …) نام فارسی/انگلیسی دارند و هرگز کلید خام در UI دیده نمی‌شود؛ اگر ترجمه‌ای نبود، نام خوانا از شناسه ساخته می‌شود. صفحهٔ تنظیمات هم به کارت‌های جداگانه (اتصال، آواتار، میزبانی، دستگاه، ظاهر، چت، اعلان‌ها، پیشرفته) با فاصلهٔ کافی تقسیم شده تا هیچ کنترلی روی برچسب دیگری نیفتد.
 
 ## ۷٫۱ اعلان‌ها، نشان‌های خوانده‌نشده و جستجو
 
@@ -202,9 +205,12 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 
 ## ۷٫۳ آواتارها
 
-- **۵۰ آواتار همراه برنامه** (هندسه‌های `CustomPainter`، بدون دانلود): «انتخاب آواتار» در تنظیمات یک دیالوگ با شبکهٔ ریسپانسیو و اسکرول‌پذیر باز می‌کند؛ سلول‌ها همیشه مربع می‌مانند (بدون بریدگی یا سلول خالی) و ترتیب شبکه با راست‌به‌چپ/چپ‌به‌راست هماهنگ است. رنگ‌ها از پالت همان تم می‌آیند و در تم روشن و تاریک خوانا هستند.
-- انتخاب در حافظهٔ امن دستگاه ذخیره می‌شود (`identity_avatar`) و با `avatarId` در `join` فرستاده می‌شود؛ بعد از **ری‌استارت** هم می‌ماند و به پیام‌ها (`avatarId` هر پیام)، فهرست اعضا و هدر صفحهٔ روم‌ها می‌رسد.
-- «بدون آواتار» (خانهٔ اول شبکه) به دایرهٔ رنگ هویتی برمی‌گردد؛ `avatarId` نامعتبر یا null هم همان دایره را می‌کشد و هیچ خطایی در UI نمی‌دهد.
+- **۵۰ آواتار آمادهٔ DiceBear** به‌صورت PNG ۲۵۶×۲۵۶ در `app/assets/avatars/av_01.png` … `av_50.png` **داخل بسته** هستند (بدون دانلود، بدون CDN، بدون وابستگی شبکه). شش استایل با seed ثابت هر شناسه ترکیب شده‌اند: `avataaars`، `lorelei`، `adventurer`، `bottts`، `thumbs` و `micah`. حجم کل ~۵۸۰ کیلوبایت است.
+- اسکریپت تولید: `scripts/avatars/generate-avatars.js` (Node + `@dicebear/core` + `@dicebear/collection` + `@resvg/resvg-js`). فقط وقتی پک عوض شود اجرا می‌شود؛ خروجی در ریپو کامیت است. لایسنس استایل‌ها و attribution در `app/assets/avatars/LICENSE.md` و `THIRD_PARTY_NOTICES.md`.
+- **منوی انتخاب آواتار:** یک دیالوگ با شبکهٔ ریسپانسیو (۳ تا ۸ ستون بر اساس عرض پنجره)، اسکرول‌پذیر، سلول‌های همیشه مربع و بدون بریدگی، سازگار با RTL/LTR، با رنگ‌های پالت همان تم (خوانا در روشن و تاریک). انتخاب با تیک دیده می‌شود و بلافاصله ذخیره می‌شود.
+- انتخاب در حافظهٔ امن دستگاه (`identity_avatar`) می‌ماند (بعد از **ری‌استارت** هم)، با `avatarId` در `join` فرستاده می‌شود و به پیام‌های تازه و تاریخچه، فهرست اعضا، هدر صفحهٔ روم‌ها و حباب پیام‌های دیگران می‌رسد.
+- «بدون آواتار» (خانهٔ اول شبکه) به دایرهٔ رنگ هویتی با حرف اول نام برمی‌گردد؛ `avatarId` نامعتبر، null یا فایل ناموجود هم همان دایره را می‌کشد (`errorBuilder`) و هیچ خطایی در UI نمی‌دهد.
+- صفحهٔ مهمان مرورگر همین PNGها را از هاست می‌گیرد (`/avatars/av_XX.png`)؛ اگر هاستی آن‌ها را نداشته باشد، تصویر مخفی می‌شود و فقط نام فرستنده می‌ماند.
 
 ## ۸. رمزنگاری سرتاسری (E2EE)
 
@@ -331,10 +337,14 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 
 # English summary
 
-**Local Chat** is a Flutter app (Windows and Android) that talks to a WebSocket host on the LAN. Messages are end-to-end encrypted by default: the server stores and relays only ciphertext, kept in RAM with a cap of 100 messages per room. A room owner can turn that encryption off per room (a loud warning says the host can then read new messages, and messages encrypted before stay encrypted), and a room can carry a password that only gates joining — the host keeps a salted hash of it, never the password itself. Rooms are kept in RAM when they become empty; only the owner can delete a room (`delete_room`), rename it, or remove members. The owner token is given only to the creator and is kept in RAM by the app for the session.
+**L Chat** is a Flutter app (Windows and Android) that talks to a WebSocket host on the LAN. Messages are end-to-end encrypted by default: the server stores and relays only ciphertext, kept in RAM with a cap of 100 messages per room. A room owner can turn that encryption off per room (a loud warning says the host can then read new messages, and messages encrypted before stay encrypted), and a room can carry a password that only gates joining — the host keeps a salted hash of it, never the password itself. Rooms are kept in RAM when they become empty; only the owner can delete a room (`delete_room`), rename it, or remove members. The owner token is given only to the creator and is kept in RAM by the app for the session.
 
 - **Windows bundle and start-hosting errors**: the release's `server/` folder carries `web/guest.html` and `node_modules/` (the build regenerates the guest page and fails if either is missing); a server without the page keeps running and answers 503 to browsers. Start-hosting errors show the last lines of `server-stderr.log`, and the settings screen has a "view server log" dialog with the path and a copy button.
-- **Avatar picker**: 50 bundled avatars in a scrollable, responsive grid (square cells, RTL/LTR, palette colours), saved on the device and kept across restarts, sent with `join`, and shown in message bubbles, the member list and the rooms header; an unknown id falls back to the identity circle.
+- **Avatars**: 50 DiceBear PNGs (256x256, six styles, fixed seeds) are committed under `app/assets/avatars/` and generated by `scripts/avatars/generate-avatars.js`; licences and credits are in `app/assets/avatars/LICENSE.md` and `THIRD_PARTY_NOTICES.md`. The picker is a dialog with a responsive (3–8 column), scrollable, RTL-aware grid from the theme palette; choices persist on the device, travel with `join`, and show in messages, history, the member list and the rooms header. A null/invalid id falls back to the identity circle. The guest page loads the same PNGs from `/avatars/av_XX.png` and hides the image when a host has none.
+- **Glass theme (iOS-like)**: aurora gradient with drifting light orbs, real `BackdropFilter` panels with a thin light edge and inner highlight, iOS-blue own bubbles with white text, and opaque blended colours for dialogs, menus and dropdowns so nothing shows through. The settings screen is split into separate cards with their own spacing, so no control overlaps another label.
+- **Telegram theme**: `#2AABEE` header, classic light-green outgoing bubbles, white incoming bubbles, asymmetric corners, subtle ticks, and six real wallpapers (sky, mint, lilac, sunset, night, light grey) built from soft gradients with the faint Telegram doodle pattern; sky is the default.
+- **Background labels**: every background id has an fa/en name and the UI falls back to a readable name built from the id, so a raw key such as `bg_aurora` is never shown.
+- **Name**: the display name is **L Chat** on Android (`android:label`), Windows (window title and Runner metadata, patched by `scripts/generate_platforms.sh`), the browser guest page and the UI; the applicationId, package name and internal project name are unchanged.
 - **Server address checks**: a port outside 1..65535 (or an unreadable host) is refused before dialling with the platform default offered, a port other than 8080 shows a hint with "use port 8080", and a saved LAN IP that no longer matches the device offers "use current IP". Every connection error carries the 8080/is-the-server-on/reset advice, and Reset still returns to the platform default. Logic lives in `app/lib/services/host_address.dart` and is unit-tested in `app/test/host_address_test.dart`.
 - **Games and lobbies (no game shipped yet)**: the chat header has a gamepad button next to the pin. It opens a sheet with the bundled games (an empty state today, 2 columns on a phone and up to 8 on a desktop, shrinking with the window) and the active lobbies of the room. The host implements the full lobby protocol (`game_lobby_create/list/join/queue/leave/start/delete/state`) with capacity, a waiting queue, spectators, queue-to-player promotion and admin-only start/delete; the app mirrors it through `GameLobby`/`GameLobbyStatus` and `GameLobbyController`.
 - **Server** (`server/`): Node.js + `ws`. Run `npm install && npm start`, `npm test` runs the protocol tests.

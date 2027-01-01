@@ -753,17 +753,26 @@ class _AvatarPickerDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = app.palette;
     final current = isValidAvatarId(app.avatarId) ? app.avatarId! : _none;
+    // The dialog must fit a phone and a desktop window: the grid takes the
+    // space it is given, so a cell is never cut off or squeezed.
+    final media = MediaQuery.sizeOf(context);
+    final width = media.width < 520 ? media.width - 56 : 480.0;
+    final height = media.height < 620 ? media.height - 220 : 420.0;
+    final columns = width < 260 ? 3 : (width < 380 ? 5 : (width < 460 ? 7 : 8));
     return AlertDialog(
       backgroundColor: p.solidCard,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       title: Text(S.t('avatarPickerTitle'), style: TextStyle(color: p.text)),
+      contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       content: SizedBox(
-        width: 460,
-        height: 420,
+        width: width,
+        height: height,
         child: GridView.builder(
           padding: EdgeInsets.zero,
-          // Responsive: as many square cells as fit, never a cut-off cell.
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 64,
+          // Responsive columns on both axes: every cell keeps its square shape
+          // (childAspectRatio 1) and the grid scrolls.
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
             mainAxisSpacing: 10,
             crossAxisSpacing: 10,
             childAspectRatio: 1,
@@ -777,31 +786,35 @@ class _AvatarPickerDialog extends StatelessWidget {
               selected: selected,
               button: true,
               child: InkWell(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(14),
                 onTap: () => Navigator.of(context).pop(id),
                 child: Container(
                   decoration: BoxDecoration(
-                    color: selected ? p.accent.withValues(alpha: 0.12) : p.surface,
-                    borderRadius: BorderRadius.circular(12),
+                    color: selected ? p.accent.withValues(alpha: 0.16) : p.surface,
+                    borderRadius: BorderRadius.circular(14),
                     border: Border.all(
                       color: selected ? p.accent : p.border,
                       width: selected ? 2 : 1,
                     ),
                   ),
-                  padding: const EdgeInsets.all(4),
+                  padding: const EdgeInsets.all(3),
                   child: id == _none
                       ? Icon(Icons.block_rounded, color: p.textMuted, size: 22)
-                      : FittedBox(
-                          // The painter is square: scale it into the cell so
-                          // nothing is clipped on a narrow screen.
-                          fit: BoxFit.contain,
-                          child: IdentityAvatar(
-                            avatarId: id,
-                            colorIndex: app.ws.colorIndex,
-                            size: 46,
-                            name: app.name ?? '',
+                      : ClipOval(
+                          child: Image.asset(
+                            'assets/avatars/$id.png',
+                            fit: BoxFit.cover,
+                            // A broken asset falls back to the identity circle
+                            // instead of an error box.
+                            errorBuilder: (_, __, ___) => IdentityAvatar(
+                              avatarId: null,
+                              colorIndex: app.ws.colorIndex,
+                              size: 40,
+                              name: app.name ?? '',
+                            ),
                           ),
                         ),
+                  ),
                 ),
               ),
             );
