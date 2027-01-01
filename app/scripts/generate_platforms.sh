@@ -145,6 +145,10 @@ class ChatHostService : Service() {
 
 ACTIVITY_KT = '''package PKG
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -153,8 +157,80 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    // New-message notifications (channel "local_chat/notify"). Tapping one
+    // brings the app forward and tells Dart which room to open.
+    private fun setUpNotifications(engine: FlutterEngine) {
+        val channel = NotificationChannel(
+            NOTIFY_CHANNEL,
+            "Messages",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        )
+        channel.description = "New messages in your rooms"
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        notifyChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "local_chat/notify")
+        notifyChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "init" -> result.success(null)
+                "show" -> {
+                    // Android 13+ only shows notifications with this permission.
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
+                    }
+                    val title = call.argument<String>("title") ?: "New message"
+                    val body = call.argument<String>("body") ?: ""
+                    val roomId = call.argument<String>("roomId")
+                    val open = Intent(this, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        if (roomId != null) putExtra(EXTRA_ROOM_ID, roomId)
+                    }
+                    val pending = PendingIntent.getActivity(
+                        this,
+                        roomId?.hashCode() ?: 0,
+                        open,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                    val notification = Notification.Builder(this, NOTIFY_CHANNEL)
+                        .setContentTitle(title)
+                        .setContentText(body)
+                        .setSmallIcon(applicationInfo.icon)
+                        .setContentIntent(pending)
+                        .setAutoCancel(true)
+                        .build()
+                    getSystemService(NotificationManager::class.java)
+                        .notify(roomId?.hashCode() ?: 0, notification)
+                    result.success(null)
+                }
+                "clear" -> {
+                    getSystemService(NotificationManager::class.java).cancelAll()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private var notifyChannel: MethodChannel? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // A tap while the app is already running: hand the room to Dart.
+        intent.getStringExtra(EXTRA_ROOM_ID)?.let { roomId ->
+            notifyChannel?.invokeMethod("tap", roomId)
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        setUpNotifications(flutterEngine)
+        // A tap that started the app: the intent that created this activity.
+        intent?.getStringExtra(EXTRA_ROOM_ID)?.let { roomId ->
+            flutterEngine.dartExecutor.binaryMessenger.let {
+                // Deliver after the engine is ready: post to the main thread.
+                window.decorView.post { notifyChannel?.invokeMethod("tap", roomId) }
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "local_chat/host")
             .setMethodCallHandler { call, result ->
                 val intent = Intent(this, ChatHostService::class.java)
@@ -184,6 +260,11 @@ class MainActivity : FlutterActivity() {
                     result.error("host_service", e.message, null)
                 }
             }
+    }
+
+    companion object {
+        private const val NOTIFY_CHANNEL = "messages"
+        private const val EXTRA_ROOM_ID = "local_chat_room_id"
     }
 }
 '''

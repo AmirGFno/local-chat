@@ -1,8 +1,14 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
+import '../models/chat_item.dart';
+import '../services/backup_service.dart';
 import '../services/local_host.dart';
 import '../services/settings_store.dart';
 import '../theme/identity.dart';
@@ -126,12 +132,18 @@ class _ConfigScreenState extends State<ConfigScreen> {
                         enabled: !busy,
                         decoration: InputDecoration(labelText: S.t('nameLabel')),
                       ),
-                      _UserCodeSection(app: app),
+                      if (app.advancedMode) _UserCodeSection(app: app),
                       const SizedBox(height: 20),
                       _AvatarSection(app: app),
                       if (LocalHost.supported) ...[
                         const SizedBox(height: 20),
                         _HostSection(app: app),
+                      ],
+                      if (!widget.isSetup) ...[
+                        const SizedBox(height: 20),
+                        _DeviceSection(app: app),
+                        const SizedBox(height: 20),
+                        _BackupSection(app: app),
                       ],
                       const SizedBox(height: 20),
                       Text(S.t('themeLabel'), style: TextStyle(color: p.textMuted)),
@@ -622,3 +634,368 @@ class _ThemeCard extends StatelessWidget {
   }
 }
 
+/// Encrypted backup: export everything this device holds, or restore a file.
+///
+/// The payload is sealed with a passphrase (PBKDF2 + AES-256-GCM), so the file
+/// is safe to keep on a USB stick or in a cloud folder: without the passphrase
+/// it reveals nothing, and the messages inside stay encrypted with the room keys.
+class _BackupSection extends StatefulWidget {
+  const _BackupSection({required this.app});
+
+  final AppController app;
+
+  @override
+  State<_BackupSection> createState() => _BackupSectionState();
+}
+
+class _BackupSectionState extends State<_BackupSection> {
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = widget.app;
+    final p = app.palette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(S.t('backupTitle'), style: TextStyle(color: p.textMuted)),
+        const SizedBox(height: 6),
+        Text(
+          S.t('backupHint'),
+          style: TextStyle(color: p.textMuted, fontSize: 12),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _busy ? null : _export,
+                icon: const Icon(Icons.lock_outline, size: 18),
+                label: Text(S.t('backupExport')),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _busy ? null : _import,
+                icon: const Icon(Icons.restore, size: 18),
+                label: Text(S.t('backupImport')),
+              ),
+            ),
+          ],
+        ),
+        if (_busy) ...[
+          const SizedBox(height: 8),
+          const LinearProgressIndicator(minHeight: 2),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _export() async {
+    final passphrase = await _askPassphrase(confirm: true);
+    if (passphrase == null) return;
+    setState(() => _busy = true);
+    try {
+      final bytes = await BackupService(store: widget.app.store).export(passphrase: passphrase);
+      final stamp = DateTime.now();
+      final name = 'local-chat-${stamp.year}${stamp.month.toString().padLeft(2, '0')}'
+          '${stamp.day.toString().padLeft(2, '0')}.${BackupService.fileExtension}';
+      final saved = await FilePicker.platform.saveFile(
+        dialogTitle: S.t('backupExport'),
+        fileName: name,
+        bytes: bytes,
+        type: FileType.any,
+      );
+      if (!mounted) return;
+      // On desktop the returned path is where the picker wrote nothing yet, so
+      // the file is written here; on Android the bytes were handed over above.
+      if (saved != null && saved.isNotEmpty && (saved.startsWith('/') || saved.contains('\\'))) {
+        try {
+          await _writeTo(saved, bytes);
+        } catch (_) {
+          // The picker may have created the file itself.
+        }
+      }
+      _snack(S.t(saved == null ? 'backupNotSaved' : 'backupExported'));
+    } on BackupError catch (e) {
+      _snack(_errorText(e));
+    } catch (_) {
+      _snack(S.t('backupNotSaved'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _import() async {
+    final picked = await FilePicker.platform.pickFiles(
+      dialogTitle: S.t('backupImport'),
+      withData: true,
+      type: FileType.any,
+    );
+    final file = picked?.files.single;
+    if (file == null) return;
+    final bytes = file.bytes;
+    if (bytes == null) {
+      _snack(S.t('backupNotSaved'));
+      return;
+    }
+    final passphrase = await _askPassphrase(confirm: false);
+    if (passphrase == null) return;
+    setState(() => _busy = true);
+    try {
+      final report = await BackupService(store: widget.app.store)
+          .import(passphrase: passphrase, bytes: bytes);
+      _snack(S.t('backupImported', {
+        'rooms': localDigits('${report.rooms}'),
+        'messages': localDigits('${report.messages}'),
+      }));
+    } on BackupError catch (e) {
+      _snack(_errorText(e));
+    } catch (_) {
+      _snack(S.t('backupNotSaved'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Writes the backup where the desktop save dialog asked for it.
+  Future<void> _writeTo(String path, Uint8List bytes) async {
+    final file = File(path);
+    await file.writeAsBytes(bytes, flush: true);
+  }
+
+  String _errorText(BackupError error) => switch (error.code) {
+        'weakPassphrase' => S.t('backupWeakPassphrase'),
+        'wrongPassphrase' => S.t('backupWrongPassphrase'),
+        _ => S.t('backupNotABackup'),
+      };
+
+  Future<String?> _askPassphrase({required bool confirm}) {
+    final controller = TextEditingController();
+    final repeat = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: widget.app.palette.card,
+        title: Text(confirm ? S.t('backupExport') : S.t('backupImport')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              S.t(confirm ? 'backupPassphraseNew' : 'backupPassphraseExisting'),
+              style: TextStyle(color: widget.app.palette.textMuted, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: controller,
+              obscureText: true,
+              autofocus: true,
+              decoration: InputDecoration(labelText: S.t('backupPassphrase')),
+            ),
+            if (confirm) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: repeat,
+                obscureText: true,
+                decoration: InputDecoration(labelText: S.t('backupPassphraseRepeat')),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.t('close'))),
+          FilledButton(
+            onPressed: () {
+              final value = controller.text;
+              if (confirm && value != repeat.text) return;
+              Navigator.pop(ctx, value);
+            },
+            child: Text(S.t('save')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+}
+
+/// This device's data: the identity key behind its messages, the rooms whose
+/// keys and history it holds, and the way to drop one copy of them.
+///
+/// Nothing here is sent anywhere: it is a view of what is stored on the device,
+/// so a user can see and remove it.
+class _DeviceSection extends StatefulWidget {
+  const _DeviceSection({required this.app});
+
+  final AppController app;
+
+  @override
+  State<_DeviceSection> createState() => _DeviceSectionState();
+}
+
+class _DeviceSectionState extends State<_DeviceSection> {
+  bool _loading = true;
+  List<({String id, String name, int keys, int messages})> _rooms = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final store = widget.app.store;
+    final known = await store.knownRooms().catchError((_) => <String, String>{});
+    final rooms = <({String id, String name, int keys, int messages})>[];
+    for (final entry in known.entries) {
+      final keys = await store.readRoomKeys(entry.key).catchError((_) => <String>[]);
+      final records = await store.readRecords(entry.key).catchError((_) => <Map<String, dynamic>>[]);
+      rooms.add((id: entry.key, name: entry.value, keys: keys.length, messages: records.length));
+    }
+    rooms.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    if (!mounted) return;
+    setState(() {
+      _rooms = rooms;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = widget.app;
+    final p = app.palette;
+    final advanced = app.advancedMode;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(S.t('securityStatus'), style: TextStyle(color: p.textMuted)),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Icon(Icons.verified_user_outlined, size: 16, color: p.accent),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                app.crypto.publicKeyB64.isEmpty ? S.t('securityOff') : S.t('securityOn'),
+                style: TextStyle(color: p.text, fontSize: 13),
+              ),
+            ),
+          ],
+        ),
+        if (advanced) ...[
+          const SizedBox(height: 6),
+          SelectableText(
+            _fingerprint(app.crypto.publicKeyB64),
+            style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: p.textMuted),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: app.crypto.publicKeyB64));
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context)
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(SnackBar(content: Text(S.t('copy'))));
+              },
+              icon: const Icon(Icons.copy_rounded, size: 16),
+              label: Text(S.t('copyDeviceKey')),
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        Text(S.t('deviceData'), style: TextStyle(color: p.textMuted)),
+        const SizedBox(height: 6),
+        if (_loading)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                const SizedBox(width: 8),
+                Text(S.t('loading'), style: TextStyle(color: p.textMuted, fontSize: 12)),
+              ],
+            ),
+          )
+        else if (_rooms.isEmpty)
+          Text(S.t('noRooms'), style: TextStyle(color: p.textMuted, fontSize: 13))
+        else
+          for (final room in _rooms)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                children: [
+                  Icon(Icons.meeting_room_outlined, size: 16, color: p.accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      room.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.text, fontSize: 13.5),
+                    ),
+                  ),
+                  Text(
+                    advanced
+                        ? '${localDigits('${room.messages}')} / ${localDigits('${room.keys}')}'
+                        : S.t('messageCount', {'n': localDigits('${room.messages}')}),
+                    style: TextStyle(color: p.textMuted, fontSize: 12),
+                  ),
+                  IconButton(
+                    tooltip: S.t('forgetRoomCopy'),
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.delete_outline, size: 18, color: p.textMuted),
+                    onPressed: () => _forget(room.id, room.name),
+                  ),
+                ],
+              ),
+            ),
+        if (advanced && _rooms.isNotEmpty)
+          Text(
+            S.t('advancedHint'),
+            style: TextStyle(color: p.textMuted, fontSize: 11.5),
+          ),
+      ],
+    );
+  }
+
+  /// A short, stable fingerprint of this device's identity key (share it to
+  /// check that two devices are looking at the same key).
+  static String _fingerprint(String publicKeyB64) {
+    if (publicKeyB64.isEmpty) return '—';
+    // FNV-1a over the key: short, stable and cheap, for comparing by eye.
+    var hash = 0xcbf29ce484222325;
+    for (final unit in publicKeyB64.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+    }
+    final hex = hash.toUnsigned(64).toRadixString(16).padLeft(16, '0');
+    return '${hex.substring(0, 4)} ${hex.substring(4, 8)} ${hex.substring(8, 12)} ${hex.substring(12)}';
+  }
+
+  Future<void> _forget(String roomId, String name) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: widget.app.palette.card,
+        title: Text(S.t('forgetRoomCopy')),
+        content: Text(S.t('forgetRoomCopyHint', {'name': name})),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(S.t('cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(S.t('delete'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await widget.app.store.deleteRoom(roomId);
+    await widget.app.unread.forget(roomId);
+    await _load();
+  }
+}

@@ -219,6 +219,11 @@ class S {
     'sending': {'fa': 'در حال ارسال', 'en': 'Sending'},
     'sent': {'fa': 'ارسال شد', 'en': 'Sent'},
     'read': {'fa': 'خوانده شد', 'en': 'Read'},
+    'waitingConnection': {'fa': 'در انتظار اتصال', 'en': 'Waiting for the connection'},
+    'queuedCount': {
+      'fa': '{n} پیام در انتظار اتصال است',
+      'en': '{n} message(s) waiting for the connection',
+    },
     'sendFailed': {'fa': 'ارسال نشد', 'en': 'Not sent'},
     'quotedMissing': {'fa': 'پیام اصلی در دسترس نیست', 'en': 'Original message not available'},
     'today': {'fa': 'امروز', 'en': 'Today'},
@@ -348,6 +353,23 @@ class S {
     'memberOnline': {'fa': 'آنلاین', 'en': 'Online'},
     'leaveRoomList': {'fa': 'خروج از این دستگاه', 'en': 'Leave on this device'},
     'deleteRoom': {'fa': 'حذف روم', 'en': 'Delete room'},
+    'delete': {'fa': 'حذف', 'en': 'Delete'},
+    'loading': {'fa': 'در حال خواندن…', 'en': 'Loading…'},
+    'deviceData': {
+      'fa': 'داده‌های این دستگاه',
+      'en': 'Data on this device',
+    },
+    'messageCount': {'fa': '{n} پیام', 'en': '{n} messages'},
+    'forgetRoomCopy': {'fa': 'حذف نسخه این دستگاه', 'en': 'Remove this device\'s copy'},
+    'forgetRoomCopyHint': {
+      'fa': 'روم «{name}» و همه پیام‌های ذخیره‌شده‌اش از این دستگاه حذف می‌شود. روی دستگاه‌های دیگر چیزی تغییر نمی‌کند.',
+      'en': 'The room "{name}" and its stored messages are removed from this device only. Other devices are not affected.',
+    },
+    'copyDeviceKey': {'fa': 'کپی کلید این دستگاه', 'en': 'Copy this device key'},
+    'advancedHint': {
+      'fa': 'شماره‌ها: پیام‌های ذخیره‌شده / کلیدهای روم.',
+      'en': 'Numbers: stored messages / room keys.',
+    },
     'deleteRoomConfirm': {
       'fa': 'روم برای همه حذف شود؟ پیام‌ها و اعضا از بین می‌روند.',
       'en': 'Delete the room for everyone? Messages and members will be removed.',
@@ -417,5 +439,37 @@ class S {
     'openNotification': {'fa': 'باز کردن', 'en': 'Open'},
     'dismiss': {'fa': 'بستن', 'en': 'Dismiss'},
     'newMessagesBelow': {'fa': 'پیام جدید', 'en': 'New message'},
+    'backupTitle': {'fa': 'پشتیبان‌گیری رمزنگاری‌شده', 'en': 'Encrypted backup'},
+    'backupHint': {
+      'fa': 'همه روم‌ها، کلیدها و پیام‌های همین دستگاه در یک فایل رمزنگاری‌شده با گذرواژه شما. بدون گذرواژه حتی یک پیام هم خوانده نمی‌شود.',
+      'en': 'Every room, key and message on this device in one file, sealed with your passphrase. Without it not one message can be read.',
+    },
+    'backupExport': {'fa': 'ساخت پشتیبان', 'en': 'Create backup'},
+    'backupImport': {'fa': 'بازگردانی پشتیبان', 'en': 'Restore backup'},
+    'backupExported': {'fa': 'فایل پشتیبان ساخته شد.', 'en': 'Backup file created.'},
+    'backupNotSaved': {'fa': 'فایل پشتیبان ذخیره نشد.', 'en': 'The backup file was not saved.'},
+    'backupImported': {
+      'fa': '{rooms} روم و {messages} پیام بازگردانی شد.',
+      'en': 'Restored {rooms} room(s) and {messages} message(s).',
+    },
+    'backupWeakPassphrase': {
+      'fa': 'گذرواژه کوتاه است؛ حداقل ۶ نویسه.',
+      'en': 'The passphrase is too short: at least 6 characters.',
+    },
+    'backupWrongPassphrase': {
+      'fa': 'گذرواژه درست نیست یا فایل آسیب دیده است.',
+      'en': 'Wrong passphrase, or the file is damaged.',
+    },
+    'backupNotABackup': {'fa': 'این فایل پشتیبان نیست.', 'en': 'This file is not a backup.'},
+    'backupPassphrase': {'fa': 'گذرواژه', 'en': 'Passphrase'},
+    'backupPassphraseRepeat': {'fa': 'تکرار گذرواژه', 'en': 'Repeat the passphrase'},
+    'backupPassphraseNew': {
+      'fa': 'یک گذرواژه انتخاب کنید. گم شدن آن یعنی بازگردانی ممکن نیست.',
+      'en': 'Choose a passphrase. If it is lost, the backup cannot be restored.',
+    },
+    'backupPassphraseExisting': {
+      'fa': 'گذرواژه‌ای که هنگام ساخت پشتیبان گذاشتید.',
+      'en': 'The passphrase you set when the backup was made.',
+    },
   };
 }

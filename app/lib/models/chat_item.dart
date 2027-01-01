@@ -157,6 +157,10 @@ class ChatItem {
   /// Progress of a chunked transfer still in progress (0..1). Null when none.
   double? transferProgress;
 
+  /// True while the message waits for the connection (offline outbox). In memory
+  /// only: the record is written once it has actually been sent.
+  bool queued = false;
+
   /// Reference time of this message: the host clock when known, otherwise the
   /// sender clock. This is what the chat displays and orders by.
   int get referenceTime => receivedAt ?? timestamp;

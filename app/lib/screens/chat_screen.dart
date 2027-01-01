@@ -1272,6 +1272,7 @@ class _ChatScreenState extends State<ChatScreen> {
               joined: _room.joined,
               palette: p,
               typingName: _room.typingName,
+              queuedCount: _room.queuedCount,
               onCloseReply: () => setState(() => _replyTo = null),
               onTyping: _notifyTyping,
             ),
@@ -1312,6 +1313,7 @@ class _Composer extends StatelessWidget {
     required this.onCloseReply,
     this.typingName,
     this.onTyping,
+    this.queuedCount = 0,
   });
 
   final bool busy;
@@ -1331,6 +1333,9 @@ class _Composer extends StatelessWidget {
 
   /// Called while the user types, so the others see "typing…".
   final VoidCallback? onTyping;
+
+  /// Own messages waiting for the connection (offline outbox).
+  final int queuedCount;
 
   @override
   Widget build(BuildContext context) {
@@ -1354,6 +1359,24 @@ class _Composer extends StatelessWidget {
                       const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
                       const SizedBox(width: 8),
                       Text(S.t('sendingFile'), style: TextStyle(color: p.textMuted, fontSize: 12)),
+                    ],
+                  ),
+                ),
+              if (queuedCount > 0)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6, left: 4),
+                  child: Row(
+                    children: [
+                      Icon(Icons.cloud_off, size: 14, color: p.textMuted),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          S.t('queuedCount', {'n': localDigits('$queuedCount')}),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: p.textMuted, fontSize: 12),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -1765,7 +1788,12 @@ class _Bubble extends StatelessWidget {
                   if (mine && item.sendStatus != null && showTicks) ...[
                     const SizedBox(width: 4),
                     // sent = one tick, read by the other side = two accent ticks.
-                    _StatusIcon(status: item.sendStatus!, palette: p, read: item.seenByMe),
+                    _StatusIcon(
+                      status: item.sendStatus!,
+                      palette: p,
+                      read: item.seenByMe,
+                      queued: item.queued,
+                    ),
                   ],
                 ],
               ),
@@ -1876,7 +1904,12 @@ class _FileBody extends StatelessWidget {
 }
 
 class _StatusIcon extends StatelessWidget {
-  const _StatusIcon({required this.status, required this.palette, this.read = false});
+  const _StatusIcon({
+    required this.status,
+    required this.palette,
+    this.read = false,
+    this.queued = false,
+  });
 
   final SendStatus status;
   final Palette palette;
@@ -1884,9 +1917,13 @@ class _StatusIcon extends StatelessWidget {
   /// The other side reported reading this message.
   final bool read;
 
+  /// Waiting for the connection (offline outbox).
+  final bool queued;
+
   @override
   Widget build(BuildContext context) {
     final (icon, color, label) = switch (status) {
+      SendStatus.sending when queued => (Icons.cloud_off, palette.textMuted, S.t('waitingConnection')),
       SendStatus.sending => (Icons.schedule, palette.textMuted, S.t('sending')),
       SendStatus.sent when read => (Icons.done_all, palette.accent, S.t('read')),
       SendStatus.sent => (Icons.done, palette.textMuted, S.t('sent')),

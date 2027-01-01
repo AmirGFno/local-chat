@@ -385,6 +385,8 @@ class RoomController extends ChangeNotifier {
     switch (type) {
       case 'room_joined':
         _onJoined(msg);
+        // The host is back: anything written while it was away goes out now.
+        flushOutbox();
       case 'member_joined':
         _onMemberJoined(msg);
       case 'member_left':
@@ -1512,9 +1514,56 @@ class RoomController extends ChangeNotifier {
       'timestamp': timestamp,
     });
     if (!sent) {
-      item.sendStatus = SendStatus.failed;
+      // No host right now: the message waits here and leaves when it is back.
+      _queue(item);
     } else {
       _sendTimers[id] = Timer(kSendTimeout, () {
+        if (item.sendStatus == SendStatus.sending) {
+          item.sendStatus = SendStatus.failed;
+          _changed();
+        }
+      });
+    }
+    _changed();
+  }
+
+  // ------------------------------------------------------------ offline outbox
+
+  /// Messages waiting for the connection. The envelope is already encrypted, so
+  /// what waits is ciphertext; nothing plaintext is written to disk.
+  final List<ChatItem> _outbox = [];
+
+  /// How many of this device's messages are waiting to be sent.
+  int get queuedCount => _outbox.length;
+
+  void _queue(ChatItem item) {
+    item
+      ..sendStatus = SendStatus.sending
+      ..queued = true;
+    _outbox.add(item);
+    _changed();
+  }
+
+  /// Sends what waited for the host, oldest first. Called after a (re)join, and
+  /// safe to call any time.
+  void flushOutbox() {
+    if (_outbox.isEmpty || !canSend) return;
+    for (final item in List<ChatItem>.of(_outbox)) {
+      final sent = ws.send({
+        'type': 'message',
+        'roomId': roomId,
+        'id': item.id,
+        'avatarId': item.avatarId,
+        'colorIndex': item.colorIndex,
+        'iv': item.iv,
+        'ciphertext': item.ciphertext,
+        'mac': item.mac,
+        'timestamp': item.timestamp,
+      });
+      if (!sent) return; // Still offline: the rest keep waiting.
+      _outbox.remove(item);
+      item.queued = false;
+      _sendTimers[item.id] = Timer(kSendTimeout, () {
         if (item.sendStatus == SendStatus.sending) {
           item.sendStatus = SendStatus.failed;
           _changed();
