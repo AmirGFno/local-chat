@@ -50,7 +50,24 @@ final RegExp _roomIdPattern =
 final RegExp _fileIdPattern = RegExp(r'^[0-9a-f]{32}$');
 // A device's permanent user code: "U-" plus 6 to 16 letters or digits.
 final RegExp _userCodePattern = RegExp(r'^U-[A-Za-z0-9]{6,16}$');
+// A bundled avatar id (av_01 .. av_50).
+final RegExp _avatarIdPattern = RegExp(r'^av_(?:0[1-9]|[1-4][0-9]|50)$');
 final RegExp _base64Re = RegExp(r'^[A-Za-z0-9+/]+={0,2}$');
+
+/// Identity colours. Same list as server/index.js; the server picks one at
+/// join and keeps it stable for the device.
+const List<int> _identityColors = [
+  0xFF2AABEE, 0xFF229ED9, 0xFF0EA5E9, 0xFF3B82F6, 0xFF6366F1, 0xFF8B5CF6,
+  0xFFA855F7, 0xFFD946EF, 0xFFEC4899, 0xFFF43F5E, 0xFFF59E0B, 0xFFF97316,
+  0xFFEF4444, 0xFF10B981, 0xFF14B8A6, 0xFF06B6D4, 0xFF60A5FA, 0xFF34D399,
+  0xFFA3E635, 0xFFFBBF24, 0xFFFB7185, 0xFFC084FC, 0xFF2DD4BF, 0xFF4ADE80,
+  0xFFFACC15, 0xFFFB923C, 0xFFF87171, 0xFF38BDF8, 0xFF818CF8, 0xFFC084FC,
+  0xFFF472B6, 0xFF34D399, 0xFF60D394, 0xFF7DD3FC, 0xFFA78BFA, 0xFFF0ABFC,
+  0xFF22D3EE, 0xFF84CC16, 0xFFEAB308, 0xFFF97316, 0xFFFB2D6E, 0xFFC026D3,
+  0xFF4F46E5, 0xFF0EA5E9, 0xFF10B981, 0xFFF59E0B, 0xFFEC4899, 0xFF8B5CF6,
+  0xFF06B6D4, 0xFF16A34A, 0xFFDC2626, 0xFF9333EA, 0xFF0891B2, 0xFFCA8A04,
+];
+const int _identityColorCount = _identityColors.length;
 
 /// True when [value] is base64 that decodes to exactly [bytes] bytes.
 bool _isBase64OfLength(Object? value, int bytes) {
@@ -85,6 +102,23 @@ String _cleanName(Object? value, int maxLength) {
   return trimmed.length > maxLength ? trimmed.substring(0, maxLength) : trimmed;
 }
 
+/// Stable identity colour index for a device. Derived from the permanent user
+/// code when one exists (so it survives reconnects), otherwise from the
+/// per-connection clientId (same rule as server/index.js).
+int _pickColorIndex(String clientId, String? userCode) {
+  final basis = userCode != null && _userCodePattern.hasMatch(userCode) ? userCode : clientId;
+  var sum = 0;
+  for (var i = 0; i < basis.length; i++) {
+    sum = ((sum * 31 + basis.codeUnitAt(i)) & 0xFFFFFFFF);
+  }
+  return sum % _identityColorCount;
+}
+
+/// Normalises an avatar id; a malformed value becomes null (no avatar).
+String? _normalizeAvatarId(Object? value) {
+  return value is String && _avatarIdPattern.hasMatch(value) ? value : null;
+}
+
 class _Client {
   _Client(this.id, this.ws);
 
@@ -94,6 +128,8 @@ class _Client {
   String? publicKey;
   String? roomId;
   String? userCode;
+  String? avatarId;
+  int colorIndex = 0;
 
   /// True for a browser connection (it sends an Origin header). Browser
   /// connections are guests: they may chat but not manage rooms.
@@ -118,12 +154,15 @@ const Map<String, String> _guestPageHeaders = {
 };
 
 class _Member {
-  _Member(this.clientId, this.name, this.publicKey, {this.userCode});
+  _Member(this.clientId, this.name, this.publicKey,
+      {this.userCode, this.avatarId, this.colorIndex = 0});
 
   final String clientId;
   final String name;
   final String publicKey;
   final String? userCode;
+  final String? avatarId;
+  final int colorIndex;
 }
 
 class _Transfer {
@@ -153,6 +192,8 @@ class _Room {
   final Map<String, _Transfer> transfers = {};
   String deletedMessageMode = 'placeholder';
   String roomIcon = 'chat';
+  final List<String> pinned = [];
+  final Map<String, List<Map<String, dynamic>>> reactions = {};
 }
 
 /// The chat host. Create it, then call [start]; call [stop] to close everything.
@@ -309,11 +350,16 @@ class ChatServer {
       // Optional and kept only when well-formed; older apps send no code.
       final code = data['userCode'];
       client.userCode = code is String && _userCodePattern.hasMatch(code) ? code : null;
+      client.avatarId = _normalizeAvatarId(data['avatarId']);
+      // Recompute the identity colour once the stable user code is known.
+      client.colorIndex = _pickColorIndex(clientId, client.userCode);
       return _send(client, {
         'type': 'welcome',
         'clientId': clientId,
         'protocol': kServerProtocolVersion,
         'deletedRoomIds': _deletedRoomIds.toList(),
+        'serverTime': DateTime.now().millisecondsSinceEpoch,
+        'colorIndex': client.colorIndex,
       });
     }
 
@@ -482,6 +528,146 @@ class ChatServer {
       case 'history_end':
         return _relayHistory(client, data, type as String);
 
+      case 'edit_message': {
+        // Only the sender (or the owner) may edit. The client re-encrypts the
+        // text with a fresh IV; the server replaces the stored envelope.
+        if (client.roomId != data['roomId']) return _sendError(client, 'You are not in this room');
+        final room = _rooms[data['roomId']];
+        final messageId = data['messageId'];
+        if (room == null || messageId is! String) return _sendError(client, 'Invalid message');
+        final index = room.messages.indexWhere((m) => m['id'] == messageId);
+        if (index < 0) return _sendError(client, 'Message not found');
+        if (room.messages[index]['senderId'] != client.id && !_isOwnerToken(room, data['ownerToken'])) {
+          return _sendError(client, 'Only the sender or the room owner can edit this message');
+        }
+        final timestamp = _asInt(data['timestamp']);
+        if (timestamp == null || timestamp <= 0) return _sendError(client, 'Invalid timestamp');
+        if (!_isBase64OfLength(data['iv'], _aesIvBytes) ||
+            !_isBase64OfLength(data['mac'], _aesMacBytes) ||
+            !_isBase64Bounded(data['ciphertext'], _maxCipherLength)) {
+          return _sendError(client, 'Invalid encrypted message');
+        }
+        final edited = Map<String, dynamic>.from(room.messages[index]);
+        edited['iv'] = data['iv'];
+        edited['ciphertext'] = data['ciphertext'];
+        edited['mac'] = data['mac'];
+        edited['timestamp'] = timestamp;
+        room.messages[index] = edited;
+        return _broadcastToRoom(room, {
+          'type': 'message_edited', 'roomId': room.id, 'messageId': messageId, 'message': edited,
+        });
+      }
+
+      case 'reaction': {
+        // A quick reaction. The glyph travels openly; the message stays encrypted.
+        if (client.roomId != data['roomId']) return _sendError(client, 'You are not in this room');
+        final room = _rooms[data['roomId']];
+        final messageId = data['messageId'];
+        if (room == null || messageId is! String) return _sendError(client, 'Invalid message');
+        final glyph = data['glyph'];
+        if (glyph is! String || glyph.length > 16) return _sendError(client, 'Invalid reaction');
+        if (room.messages.indexWhere((m) => m['id'] == messageId) < 0) {
+          return _sendError(client, 'Message not found');
+        }
+        final react = <String, dynamic>{
+          'roomId': room.id, 'messageId': messageId,
+          'senderId': client.id, 'senderName': client.name,
+          'avatarId': client.avatarId, 'colorIndex': client.colorIndex,
+          'glyph': glyph, 'timestamp': DateTime.now().millisecondsSinceEpoch,
+        };
+        final list = room.reactions[messageId] ?? <Map<String, dynamic>>[];
+        final existing = list.indexWhere((r) => r['senderId'] == client.id);
+        if (existing >= 0) {
+          if (list[existing]['glyph'] == glyph) {
+            list.removeAt(existing);
+          } else {
+            list[existing] = react;
+          }
+        } else {
+          list.add(react);
+        }
+        if (list.isEmpty) {
+          room.reactions.remove(messageId);
+        } else {
+          room.reactions[messageId] = list;
+        }
+        return _broadcastToRoom(room, {
+          'type': 'reaction', 'roomId': room.id, 'messageId': messageId, 'reactions': list,
+        });
+      }
+
+      case 'read_receipt': {
+        if (client.roomId != data['roomId']) return _sendError(client, 'You are not in this room');
+        final room = _rooms[data['roomId']];
+        final messageId = data['messageId'];
+        if (room == null || messageId is! String) return _sendError(client, 'Invalid message');
+        final targetId = data['targetClientId'];
+        if (targetId is! String || !room.members.containsKey(targetId)) {
+          return _sendError(client, 'Target is not a member of this room');
+        }
+        final target = _clients[targetId];
+        if (target != null) {
+          _send(target, {
+            'type': 'read_receipt', 'roomId': room.id, 'messageId': messageId, 'byId': client.id,
+          });
+        }
+        return;
+      }
+
+      case 'pin': {
+        if (client.roomId != data['roomId']) return _sendError(client, 'You are not in this room');
+        final room = _rooms[data['roomId']];
+        final messageId = data['messageId'];
+        if (room == null || messageId is! String) return _sendError(client, 'Invalid message');
+        final target = room.messages.firstWhere((m) => m['id'] == messageId, orElse: () => null);
+        if (target == null) return _sendError(client, 'Message not found');
+        if (target['senderId'] != client.id && !_isOwnerToken(room, data['ownerToken'])) {
+          return _sendError(client, 'Only the sender or the room owner can pin this message');
+        }
+        if (data['action'] == 'unpin') {
+          room.pinned.remove(messageId);
+        } else if (!room.pinned.contains(messageId) && room.pinned.length < 10) {
+          room.pinned.add(messageId);
+        } else if (room.pinned.length >= 10) {
+          return _sendError(client, 'Too many pinned messages');
+        }
+        return _broadcastToRoom(room, {
+          'type': 'pin_updated', 'roomId': room.id, 'pinned': room.pinned.toList(),
+        });
+      }
+
+      case 'forward': {
+        if (client.roomId != data['roomId']) return _sendError(client, 'You are not in this room');
+        final room = _rooms[data['roomId']];
+        if (room == null) return _sendError(client, 'Room not found');
+        final id = data['id'];
+        if (id is! String || id.isEmpty || id.length > 64) return _sendError(client, 'Invalid message id');
+        final timestamp = _asInt(data['timestamp']);
+        if (timestamp == null || timestamp <= 0) return _sendError(client, 'Invalid timestamp');
+        if (!_isBase64OfLength(data['iv'], _aesIvBytes) ||
+            !_isBase64OfLength(data['mac'], _aesMacBytes) ||
+            !_isBase64Bounded(data['ciphertext'], _maxCipherLength)) {
+          return _sendError(client, 'Invalid encrypted message');
+        }
+        final message = <String, dynamic>{
+          'id': id,
+          'roomId': room.id,
+          'senderId': client.id,
+          'senderName': client.name,
+          'senderCode': client.userCode,
+          'avatarId': client.avatarId,
+          'colorIndex': client.colorIndex,
+          'timestamp': timestamp,
+          'iv': data['iv'],
+          'ciphertext': data['ciphertext'],
+          'mac': data['mac'],
+          'transferId': data['transferId'],
+          'forwarded': true,
+        };
+        _storeMessage(room, message);
+        return _broadcastToRoom(room, {'type': 'message', ...message});
+      }
+
       default:
         return _sendError(client, 'Unknown message type');
     }
@@ -511,7 +697,10 @@ class ChatServer {
       ownerId: client.id,
     );
     _rooms[room.id] = room;
-    room.members[client.id] = _Member(client.id, client.name!, client.publicKey!, userCode: client.userCode);
+    room.members[client.id] = _Member(
+      client.id, client.name!, client.publicKey!,
+      userCode: client.userCode, avatarId: client.avatarId, colorIndex: client.colorIndex,
+    );
     client.roomId = room.id;
     _send(client, {
       'type': 'room_created',
@@ -535,7 +724,8 @@ class ChatServer {
     if (client.roomId == room.id) {
       final member = room.members[client.id];
       if (member != null) {
-        room.members[client.id] = _Member(member.clientId, member.name, data['publicKey'] as String, userCode: client.userCode);
+        room.members[client.id] = _Member(member.clientId, member.name, data['publicKey'] as String,
+          userCode: client.userCode, avatarId: client.avatarId, colorIndex: client.colorIndex);
       }
       final holder = room.ownerId == client.id && room.members.length == 1
           ? null
@@ -546,7 +736,8 @@ class ChatServer {
     _leaveCurrentRoom(client.id);
 
     final keyHolderId = _keyHolderFor(room, client.id);
-    final member = _Member(client.id, client.name!, data['publicKey'] as String, userCode: client.userCode);
+    final member = _Member(client.id, client.name!, data['publicKey'] as String,
+      userCode: client.userCode, avatarId: client.avatarId, colorIndex: client.colorIndex);
     room.members[client.id] = member;
     client.roomId = room.id;
 
@@ -585,6 +776,8 @@ class ChatServer {
       'senderId': client.id,
       'senderName': client.name,
       'senderCode': client.userCode,
+      'avatarId': client.avatarId,
+      'colorIndex': client.colorIndex,
       'timestamp': timestamp,
       'iv': data['iv'],
       'ciphertext': data['ciphertext'],
@@ -692,6 +885,8 @@ class ChatServer {
       'senderId': client.id,
       'senderName': client.name,
       'senderCode': client.userCode,
+      'avatarId': client.avatarId,
+      'colorIndex': client.colorIndex,
       'timestamp': timestamp,
       'iv': data['iv'],
       'ciphertext': data['ciphertext'],
@@ -853,6 +1048,8 @@ class ChatServer {
         'publicKey': member.publicKey,
         'isOwner': room.ownerId == member.clientId,
         'userCode': member.userCode,
+        'avatarId': member.avatarId,
+        'colorIndex': member.colorIndex,
       };
 
   Map<String, dynamic> _roomJoinedPayload(_Room room, String? keyHolderId, bool isOwner) => {
@@ -867,6 +1064,8 @@ class ChatServer {
         'deletedMessageIds': room.deletedMessageIds.toList(),
         'deletedMessageMode': room.deletedMessageMode,
         'roomIcon': room.roomIcon,
+        'pinned': room.pinned.toList(),
+        'reactions': Map<String, List<Map<String, dynamic>>>.from(room.reactions),
       };
 
   /// The online member who answers a history request: the owner when online,

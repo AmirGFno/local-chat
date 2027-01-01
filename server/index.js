@@ -57,6 +57,23 @@ const X25519_KEY_BYTES = 32;
 const AES_GCM_IV_BYTES = 12;
 const AES_GCM_MAC_BYTES = 16;
 
+// Identity colors. The server picks one at join and keeps it stable for the
+// device, so every message, member card and bubble shows the same colour.
+// The app derives a light and a dark variant from the index.
+const IDENTITY_COLORS = [
+  '#2AABEE', '#229ED9', '#0EA5E9', '#3B82F6', '#6366F1', '#8B5CF6',
+  '#A855F7', '#D946EF', '#EC4899', '#F43F5E', '#F59E0B', '#F97316',
+  '#EF4444', '#10B981', '#14B8A6', '#06B6D4', '#60A5FA', '#34D399',
+  '#A3E635', '#FBBF24', '#FB7185', '#C084FC', '#2DD4BF', '#4ADE80',
+  '#FACC15', '#FB923C', '#F87171', '#38BDF8', '#818CF8', '#C084FC',
+  '#F472B6', '#34D399', '#60D394', '#7DD3FC', '#A78BFA', '#F0ABFC',
+  '#22D3EE', '#84CC16', '#EAB308', '#F97316', '#FB2D6E', '#C026D3',
+  '#4F46E5', '#0EA5E9', '#10B981', '#F59E0B', '#EC4899', '#8B5CF6',
+  '#06B6D4', '#16A34A', '#DC2626', '#9333EA', '#0891B2', '#CA8A04',
+];
+const IDENTITY_COLOR_COUNT = IDENTITY_COLORS.length;
+const AVATAR_ID_PATTERN = /^av_(?:0[1-9]|[1-4][0-9]|50)$/;
+
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /** True when `value` is a base64 string that decodes to exactly `bytes` bytes. */
@@ -246,11 +263,26 @@ function createChatServer({
     return value.trim().slice(0, maxLength);
   }
 
-  function addTombstone(set, id) {
-    set.add(id);
-    // Keep the newest tombstones; Sets iterate in insertion order.
-    while (set.size > MAX_TOMBSTONES) set.delete(set.values().next().value);
-  }
+function addTombstone(set, id) {
+  set.add(id);
+  // Keep the newest tombstones; Sets iterate in insertion order.
+  while (set.size > MAX_TOMBSTONES) set.delete(set.values().next().value);
+}
+
+/** Stable identity colour index for a device. Derived from the permanent user
+ * code when one exists (so it survives reconnects), otherwise from the
+ * per-connection clientId. */
+function pickColorIndex(clientId, userCode) {
+  const basis = userCode && USER_CODE_PATTERN.test(userCode) ? userCode : clientId;
+  let sum = 0;
+  for (let i = 0; i < basis.length; i++) sum = (sum * 31 + basis.charCodeAt(i)) >>> 0;
+  return sum % IDENTITY_COLOR_COUNT;
+}
+
+/** Normalises an avatar id; any malformed value becomes null (no avatar). */
+function normalizeAvatarId(value) {
+  return typeof value === 'string' && AVATAR_ID_PATTERN.test(value) ? value : null;
+}
 
   function roomSummary(room) {
     return {
@@ -270,6 +302,8 @@ function createChatServer({
       publicKey: member.publicKey,
       isOwner: room.ownerId === member.clientId,
       userCode: member.userCode ?? null,
+      avatarId: member.avatarId ?? null,
+      colorIndex: member.colorIndex ?? pickColorIndex(member.clientId),
     };
   }
 
@@ -338,7 +372,8 @@ function createChatServer({
     // A browser always sends Origin on a WebSocket connection; the app does not.
     // Browser connections are guests: they may chat but not manage rooms.
     const browser = req.headers.origin !== undefined;
-    clients.set(clientId, { ws, name: null, publicKey: null, roomId: null, userCode: null, browser });
+    const colorIndex = pickColorIndex(clientId);
+    clients.set(clientId, { ws, name: null, publicKey: null, roomId: null, userCode: null, avatarId: null, colorIndex, browser });
 
     ws.on('message', (raw, isBinary) => {
       if (isBinary) return handleFileChunk(ws, clientId, Buffer.from(raw));
@@ -360,12 +395,20 @@ function createChatServer({
         client.userCode = typeof data.userCode === 'string' && USER_CODE_PATTERN.test(data.userCode)
           ? data.userCode
           : null;
+        client.avatarId = normalizeAvatarId(data.avatarId);
+        // Recompute the identity colour once the stable user code is known, so
+        // it survives reconnects (same user code -> same colour).
+        client.colorIndex = pickColorIndex(clientId, client.userCode);
         // protocol lets the app detect an old server still running on the port.
+        // serverTime lets clients correct clock skew; colorIndex is this
+        // device's stable identity colour.
         return send(ws, {
           type: 'welcome',
           clientId,
           protocol: PROTOCOL_VERSION,
           deletedRoomIds: [...deletedRoomIds],
+          serverTime: Date.now(),
+          colorIndex: client.colorIndex,
         });
       }
 
@@ -417,6 +460,8 @@ function createChatServer({
             name: client.name,
             publicKey: client.publicKey,
             userCode: client.userCode,
+            avatarId: client.avatarId,
+            colorIndex: client.colorIndex,
           });
           client.roomId = room.id;
           return send(ws, {
@@ -454,7 +499,11 @@ function createChatServer({
           leaveCurrentRoom(clientId);
 
           const keyHolderId = keyHolderFor(room, clientId);
-          const member = { clientId, name: client.name, publicKey: data.publicKey, userCode: client.userCode };
+          const member = {
+            clientId, name: client.name, publicKey: data.publicKey,
+            userCode: client.userCode, avatarId: client.avatarId,
+            colorIndex: client.colorIndex,
+          };
           room.members.set(clientId, member);
           client.roomId = room.id;
 
@@ -583,6 +632,8 @@ function createChatServer({
             senderId: clientId,
             senderName: client.name,
             senderCode: client.userCode,
+            avatarId: client.avatarId ?? null,
+            colorIndex: client.colorIndex,
             timestamp: data.timestamp,
             iv: data.iv,
             ciphertext: data.ciphertext,
@@ -669,6 +720,8 @@ function createChatServer({
             senderId: clientId,
             senderName: client.name,
             senderCode: client.userCode,
+            avatarId: client.avatarId ?? null,
+            colorIndex: client.colorIndex,
             timestamp: data.timestamp,
             iv: data.iv,
             ciphertext: data.ciphertext,
@@ -819,6 +872,147 @@ function createChatServer({
           return send(target.ws, payload);
         }
 
+        case 'edit_message': {
+          // Only the sender (or the owner) may edit. The client re-encrypts the
+          // text with a fresh IV; the server replaces the stored envelope and
+          // relays it. The server never sees plaintext.
+          if (client.roomId !== data.roomId) return sendError(ws, 'You are not in this room');
+          const room = rooms.get(data.roomId);
+          if (!room || typeof data.messageId !== 'string') return sendError(ws, 'Invalid message');
+          const index = room.messages.findIndex((m) => m.id === data.messageId);
+          if (index < 0) return sendError(ws, 'Message not found');
+          if (room.messages[index].senderId !== clientId && !isOwnerToken(room, data.ownerToken)) {
+            return sendError(ws, 'Only the sender or the room owner can edit this message');
+          }
+          if (!isBase64OfLength(data.iv, AES_GCM_IV_BYTES)
+            || !isBase64OfLength(data.mac, AES_GCM_MAC_BYTES)
+            || !isBase64Bounded(data.ciphertext, MAX_CIPHERTEXT_LENGTH)) {
+            return sendError(ws, 'Invalid encrypted message');
+          }
+          if (!Number.isSafeInteger(data.timestamp) || data.timestamp <= 0) {
+            return sendError(ws, 'Invalid timestamp');
+          }
+          const edited = { ...room.messages[index], iv: data.iv, ciphertext: data.ciphertext, mac: data.mac, timestamp: data.timestamp };
+          room.messages[index] = edited;
+          return broadcastToRoom(room, { type: 'message_edited', roomId: room.id, messageId: data.messageId, message: edited });
+        }
+
+        case 'reaction': {
+          // A quick reaction. The reaction glyph travels openly (it carries no
+          // message text); the target message stays encrypted.
+          if (client.roomId !== data.roomId) return sendError(ws, 'You are not in this room');
+          const room = rooms.get(data.roomId);
+          if (!room || typeof data.messageId !== 'string') return sendError(ws, 'Invalid message');
+          if (typeof data.glyph !== 'string' || data.glyph.length > 16) return sendError(ws, 'Invalid reaction');
+          if (room.messages.findIndex((m) => m.id === data.messageId) < 0) {
+            return sendError(ws, 'Message not found');
+          }
+          const react = {
+            roomId: room.id, messageId: data.messageId,
+            senderId: clientId, senderName: client.name,
+            avatarId: client.avatarId ?? null, colorIndex: client.colorIndex,
+            glyph: data.glyph, timestamp: Date.now(),
+          };
+          if (!room.reactions) room.reactions = new Map();
+          const list = room.reactions.get(data.messageId) ?? [];
+          const existing = list.findIndex((r) => r.senderId === clientId);
+          if (existing >= 0) {
+            if (list[existing].glyph === data.glyph) {
+              list.splice(existing, 1);
+            } else {
+              list[existing] = react;
+            }
+          } else {
+            list.push(react);
+          }
+          if (list.length === 0) room.reactions.delete(data.messageId);
+          else room.reactions.set(data.messageId, list);
+          return broadcastToRoom(room, { type: 'reaction', roomId: room.id, messageId: data.messageId, reactions: list });
+        }
+
+        case 'read_receipt': {
+          // A member marks a message (and everything before it) as read. The
+          // server relays the latest read id to the sender; nothing is stored.
+          if (client.roomId !== data.roomId) return sendError(ws, 'You are not in this room');
+          const room = rooms.get(data.roomId);
+          if (!room || typeof data.messageId !== 'string') return sendError(ws, 'Invalid message');
+          const targetId = data.targetClientId;
+          if (typeof targetId !== 'string' || !room.members.has(targetId)) {
+            return sendError(ws, 'Target is not a member of this room');
+          }
+          return send(clients.get(targetId).ws, {
+            type: 'read_receipt', roomId: room.id, messageId: data.messageId, byId: clientId,
+          });
+        }
+
+        case 'pin': {
+          // The sender of a message, or the room owner, can pin it. Pins are
+          // kept per room and announced to everyone.
+          if (client.roomId !== data.roomId) return sendError(ws, 'You are not in this room');
+          const room = rooms.get(data.roomId);
+          if (!room || typeof data.messageId !== 'string') return sendError(ws, 'Invalid message');
+          const target = room.messages.find((m) => m.id === data.messageId);
+          if (!target) return sendError(ws, 'Message not found');
+          if (target.senderId !== clientId && !isOwnerToken(room, data.ownerToken)) {
+            return sendError(ws, 'Only the sender or the room owner can pin this message');
+          }
+          if (!room.pinned) room.pinned = [];
+          const pins = room.pinned;
+          if (data.action === 'unpin') {
+            const i = pins.indexOf(data.messageId);
+            if (i >= 0) pins.splice(i, 1);
+          } else if (!pins.includes(data.messageId) && pins.length < 10) {
+            pins.push(data.messageId);
+          } else if (pins.length >= 10) {
+            return sendError(ws, 'Too many pinned messages');
+          }
+          return broadcastToRoom(room, { type: 'pin_updated', roomId: room.id, pinned: [...pins] });
+        }
+
+        case 'forward': {
+          // Forward a text, file or image message. The client re-wraps the
+          // original encrypted envelope for the target room and marks it as a
+          // forward. The server relays it like a normal message.
+          if (client.roomId !== data.roomId) return sendError(ws, 'You are not in this room');
+          const room = rooms.get(data.roomId);
+          if (!room) return sendError(ws, 'Room not found');
+          if (typeof data.id !== 'string' || data.id.length === 0 || data.id.length > 64) {
+            return sendError(ws, 'Invalid message id');
+          }
+          if (!Number.isSafeInteger(data.timestamp) || data.timestamp <= 0) {
+            return sendError(ws, 'Invalid timestamp');
+          }
+          if (!isBase64OfLength(data.iv, AES_GCM_IV_BYTES)
+            || !isBase64OfLength(data.mac, AES_GCM_MAC_BYTES)
+            || !isBase64Bounded(data.ciphertext, MAX_CIPHERTEXT_LENGTH)) {
+            return sendError(ws, 'Invalid encrypted message');
+          }
+          const message = {
+            id: data.id,
+            roomId: room.id,
+            senderId: clientId,
+            senderName: client.name,
+            senderCode: client.userCode,
+            avatarId: client.avatarId ?? null,
+            colorIndex: client.colorIndex,
+            timestamp: data.timestamp,
+            iv: data.iv,
+            ciphertext: data.ciphertext,
+            mac: data.mac,
+            transferId: data.transferId,
+            forwarded: true,
+          };
+          room.messages.push(message);
+          if (room.messages.length > MAX_MESSAGES_PER_ROOM) {
+            room.messages.splice(0, room.messages.length - MAX_MESSAGES_PER_ROOM);
+          }
+          let total = room.messages.reduce((n, m) => n + m.ciphertext.length, 0);
+          while (room.messages.length > 1 && total > roomCipherBudget) {
+            total -= room.messages.shift().ciphertext.length;
+          }
+          return broadcastToRoom(room, { type: 'message', ...message });
+        }
+
         default:
           return sendError(ws, 'Unknown message type');
       }
@@ -847,6 +1041,10 @@ function createChatServer({
       deletedMessageIds: [...room.deletedMessageIds],
       deletedMessageMode: room.deletedMessageMode,
       roomIcon: room.roomIcon,
+      pinned: room.pinned ? [...room.pinned] : [],
+      reactions: room.reactions
+        ? Object.fromEntries([...room.reactions.entries()].map((e) => [e[0], e[1]]))
+        : {},
     };
   }
 

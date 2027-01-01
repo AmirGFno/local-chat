@@ -5,6 +5,7 @@ import '../app/app_controller.dart';
 import '../i18n/strings.dart';
 import '../services/local_host.dart';
 import '../services/settings_store.dart';
+import '../theme/identity.dart';
 import '../theme/palette.dart';
 import '../widgets/app_background.dart';
 import '../widgets/chat_backgrounds.dart';
@@ -127,6 +128,7 @@ class _ConfigScreenState extends State<ConfigScreen> {
                       ),
                       _UserCodeSection(app: app),
                       const SizedBox(height: 20),
+                      _AvatarSection(app: app),
                       if (LocalHost.supported) ...[
                         const SizedBox(height: 20),
                         _HostSection(app: app),
@@ -256,6 +258,86 @@ class _UserCodeSection extends StatelessWidget {
         ),
         Text(S.t('userCodeHint'), style: TextStyle(color: p.textMuted, fontSize: 12)),
       ],
+    );
+  }
+}
+
+/// Picks this device's bundled avatar: a grid of the ~50 shapes drawn by the
+/// client. The id is stored on this device and sent on join; the server keeps
+/// it for the identity (member list, message bubbles). Null keeps the
+/// identity-colour circle.
+class _AvatarSection extends StatefulWidget {
+  const _AvatarSection({required this.app});
+
+  final AppController app;
+
+  @override
+  State<_AvatarSection> createState() => _AvatarSectionState();
+}
+
+class _AvatarSectionState extends State<_AvatarSection> {
+  @override
+  Widget build(BuildContext context) {
+    final app = widget.app;
+    final p = app.palette;
+    final current = app.avatarId;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(S.t('yourAvatar'), style: TextStyle(color: p.textMuted)),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _avatarTile(context, app, p, null, current, 'circle'),
+            for (final id in avatarIds)
+              _avatarTile(context, app, p, id, current, id),
+          ],
+        ),
+        Text(S.t('avatarHint'), style: TextStyle(color: p.textMuted, fontSize: 12)),
+      ],
+    );
+  }
+
+  Widget _avatarTile(
+    BuildContext context,
+    AppController app,
+    Palette p,
+    String? id,
+    String? current,
+    Object label,
+  ) {
+    final selected = current == label;
+    return GestureDetector(
+      onTap: () async {
+        final next = id;
+        await app.store.writeAvatar(next);
+        if (!context.mounted) return;
+        setState(() {});
+        app.avatarId = next;
+      },
+      child: Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          color: selected ? p.surfaceHighlight : p.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? p.accent : p.surfaceBorder,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: IdentityAvatar(
+            avatarId: id,
+            colorIndex: app.ws.colorIndex,
+            size: 44,
+            name: app.name ?? '',
+          ),
+        ),
+      ),
     );
   }
 }

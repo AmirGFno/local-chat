@@ -12,6 +12,7 @@ import '../i18n/strings.dart';
 import '../models/room_icons.dart';
 import '../models/chat_item.dart';
 import '../services/room_controller.dart';
+import '../theme/identity.dart';
 import '../theme/palette.dart';
 import 'chat_room_menus.dart';
 import '../widgets/chat_backgrounds.dart';
@@ -60,6 +61,7 @@ class _ChatScreenState extends State<ChatScreen> {
       store: app.store,
       roomId: widget.roomId,
       saveFilesLocally: () => app.saveFilesLocally,
+      avatarId: app.avatarId,
     );
     _room.addListener(_onRoomChanged);
     _eventSub = _room.events.listen(_onEvent);
@@ -653,6 +655,10 @@ class _ChatScreenState extends State<ChatScreen> {
       items: [
         _menuItem('reply', Icons.reply, S.t('reply'), p),
         if (canCopy) _menuItem('copy', Icons.copy_rounded, S.t('copyText'), p),
+        _menuItem('react', Icons.sentiment_satisfied_outlined, S.t('react'), p),
+        if (canCopy) _menuItem('edit', Icons.edit_note, S.t('editMessage'), p),
+        if (canCopy) _menuItem('forward', Icons.forward_rounded, S.t('forward'), p),
+        _menuItem('pin', Icons.push_pin_outlined, S.t('pinMessage'), p),
         if (canPreview) _menuItem('preview', Icons.visibility_outlined, S.t('previewFile'), p),
         if (file != null) _menuItem('save', Icons.download_rounded, S.t('saveFile'), p),
         if (file != null) _menuItem('copyName', Icons.badge_outlined, S.t('copyFileName'), p),
@@ -674,6 +680,14 @@ class _ChatScreenState extends State<ChatScreen> {
       case 'copy':
         await Clipboard.setData(ClipboardData(text: item.text!));
         _snack(S.t('copied'));
+      case 'react':
+        _toggleReaction(item);
+      case 'edit':
+        _editMessage(item);
+      case 'forward':
+        _forwardMessage(item);
+      case 'pin':
+        _togglePin(item);
       case 'preview':
         await _preview(file!);
       case 'save':
@@ -686,6 +700,97 @@ class _ChatScreenState extends State<ChatScreen> {
       case 'hide':
         setState(() => item.hiddenHere = true);
     }
+  }
+
+  /// Opens a small reaction picker and toggles the chosen glyph on the message.
+  Future<void> _toggleReaction(ChatItem item) async {
+    const glyphs = ['👍', '❤️', '😂', '😮', '😢', '😡'];
+    final palette = AppScope.read(context).palette;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => Wrap(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        spacing: 12,
+        runSpacing: 12,
+        children: [
+          for (final g in glyphs)
+            GestureDetector(
+              onTap: () => Navigator.pop(ctx, g),
+              child: Container(
+                width: 52,
+                height: 52,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: palette.card,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: palette.border),
+                ),
+                child: Text(g, style: const TextStyle(fontSize: 26)),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (!_room.toggleReaction(item, choice)) _snack(S.t('notConnected'));
+  }
+
+  /// Re-encrypts the message text with fresh text from a small editor sheet.
+  Future<void> _editMessage(ChatItem item) async {
+    final controller = TextEditingController(text: item.text ?? '');
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: controller,
+                maxLines: 6,
+                minLines: 2,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => Navigator.pop(ctx, true),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: Text(S.t('cancel')),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: Text(S.t('save')),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    controller.dispose();
+    if (!mounted || ok != true) return;
+    final text = controller.text.trim();
+    if (text.isEmpty) return;
+    if (!await _room.editMessage(item, text)) _snack(S.t('notConnected'));
+  }
+
+  /// Forward this message into the current room as a fresh message.
+  Future<void> _forwardMessage(ChatItem item) async {
+    if (!await _room.forwardMessage(item)) _snack(S.t('notConnected'));
+  }
+
+  /// Pins or unpins the message (only its sender or the room owner).
+  Future<void> _togglePin(ChatItem item) async {
+    final isPinned = _room.pinned.contains(item.id);
+    if (!_room.setPin(item, !isPinned)) _snack(S.t('notConnected'));
   }
 
   Future<void> _confirmDeleteForEveryone(ChatItem item) async {
@@ -1446,17 +1551,29 @@ class _Bubble extends StatelessWidget {
             children: [
               Row(
                 mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    mine ? S.t('you') : item.senderName,
-                    style: TextStyle(color: p.accent, fontWeight: FontWeight.bold, fontSize: 12),
+              children: [
+                // Identity: a bundled avatar when the sender chose one, or a
+                // circle of the sender's stable identity colour.
+                if (!mine && item.avatarId != null) ...[
+                  IdentityAvatar(
+                    avatarId: item.avatarId,
+                    colorIndex: item.colorIndex,
+                    size: 18,
+                    name: item.senderName,
                   ),
-                  const SizedBox(width: 6),
-                  Tooltip(
-                    message: S.t('encrypted'),
-                    child: Icon(Icons.lock_outline, size: 12, color: p.textMuted),
-                  ),
+                  const SizedBox(width: 4),
                 ],
+                Text(
+                  mine ? S.t('you') : item.senderName,
+                  style: TextStyle(color: p.accent, fontWeight: FontWeight.bold, fontSize: 12),
+                ),
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: S.t('encrypted'),
+                  child: Icon(Icons.lock_outline, size: 12, color: p.textMuted),
+                ),
+                if (item.edited) ...const [SizedBox(width: 4), Icon(Icons.edit_note, size: 11, color: p.textMuted)],
+              ],
               ),
               if (reply != null) ...[
                 const SizedBox(height: 4),

@@ -56,6 +56,9 @@ class ChatItem {
     required this.ciphertext,
     required this.mac,
     this.senderCode,
+    this.avatarId,
+    this.colorIndex = 0,
+    this.forwarded = false,
   });
 
   factory ChatItem.fromJson(Map<String, dynamic> json) {
@@ -68,6 +71,9 @@ class ChatItem {
       ciphertext: json['ciphertext'] as String,
       mac: json['mac'] as String,
       senderCode: json['senderCode'] as String?,
+      avatarId: json['avatarId'] as String?,
+      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
+      forwarded: json['forwarded'] == true,
     )..transferId = json['transferId'] as String?;
   }
 
@@ -81,7 +87,10 @@ class ChatItem {
         'ciphertext': ciphertext,
         'mac': mac,
         if (senderCode != null) 'senderCode': senderCode,
+        if (avatarId != null) 'avatarId': avatarId,
+        'colorIndex': colorIndex,
         if (transferId != null) 'transferId': transferId,
+        if (forwarded) 'forwarded': true,
       };
 
   final String id;
@@ -93,6 +102,12 @@ class ChatItem {
   final String iv;
   final String ciphertext;
   final String mac;
+  /// The sender's bundled avatar id (null means the identity-colour circle).
+  final String? avatarId;
+  /// The sender's stable identity colour index (0 when the sender is unknown).
+  final int colorIndex;
+  /// True when this message is a forward of another message.
+  final bool forwarded;
 
   ItemState state = ItemState.pending;
   String? text;
@@ -115,6 +130,19 @@ class ChatItem {
 
   /// Optional text sent with a file or image. Kept inside the encrypted envelope.
   String? caption;
+
+  /// True when this message has been read by the other side (a read receipt).
+  bool seenByMe = false;
+
+  /// True when this message has been edited by its sender.
+  bool edited = false;
+
+  /// Reactions on this message (glyph -> list of sender names). Synced by the
+  /// server; the content stays encrypted, only the glyphs travel openly.
+  final Map<String, List<String>> reactions = {};
+
+  /// Names mentioned in this message's text (set after decryption).
+  final Set<String> mentions = {};
 
   /// Progress of a chunked transfer still in progress (0..1). Null when none.
   double? transferProgress;
