@@ -1209,7 +1209,7 @@ test('guest page: plain HTTP on the same port; other paths are 404', async () =>
   assert.match(res.headers.get('content-type'), /text\/html/);
   assert.match(res.headers.get('content-security-policy'), /connect-src 'self' ws: wss:/);
   const html = await res.text();
-  assert.match(html, /Local chat/);
+  assert.match(html, /L Chat/);
   assert.equal((await fetch(`http://127.0.0.1:${PORT}/nope`)).status, 404);
 });
 

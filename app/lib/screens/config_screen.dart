@@ -16,6 +16,7 @@ import '../theme/identity.dart';
 import '../theme/palette.dart';
 import '../widgets/app_background.dart';
 import '../widgets/chat_backgrounds.dart';
+import '../widgets/glass.dart';
 import '../widgets/local_address_card.dart';
 import '../widgets/window_controls.dart';
 
