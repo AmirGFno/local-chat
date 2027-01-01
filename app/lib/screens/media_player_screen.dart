@@ -166,7 +166,6 @@ class _MediaPlayerScreenState extends State<MediaPlayerScreen> {
                       controller: _video!,
                       controls: NoVideoControls,
                       fit: BoxFit.contain,
-                      background: Colors.black,
                     )
                   else
                     _AudioPoster(title: widget.title, palette: p, failed: _failed),
