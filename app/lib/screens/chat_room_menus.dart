@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../i18n/strings.dart';
 import '../models/room_icons.dart';
+import '../services/deep_links.dart';
 import '../services/room_controller.dart';
 import '../theme/palette.dart';
 
@@ -33,11 +34,12 @@ List<PopupMenuEntry<RoomMenuAction>> quickRoomMenuItems(Palette p) => [
       ),
     ];
 
-/// Text shared by "copy link": the host address and the room id on that host.
-/// There is no link scheme in the app, so this is what another device needs
-/// to join the same room.
-String roomLinkText({required String host, required String roomId, required String name}) =>
-    '$host\n$roomId ($name)';
+/// Text shared by "copy link": a room link followed by the readable address,
+/// so it still makes sense when pasted into a chat that does not linkify it.
+String roomLinkText({required String host, required String roomId, required String name}) {
+  final link = roomDeepLink(host: host, roomId: roomId, name: name);
+  return '$link\n$host\n$roomId ($name)';
+}
 
 Future<void> copyRoomLink(BuildContext context, {required String host, required String roomId, required String name}) async {
   await Clipboard.setData(ClipboardData(text: roomLinkText(host: host, roomId: roomId, name: name)));

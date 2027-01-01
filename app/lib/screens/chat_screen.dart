@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import 'package:path/path.dart' as p;
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
@@ -624,6 +627,34 @@ class _ChatScreenState extends State<ChatScreen> {
     _scrollToEnd();
   }
 
+  /// Sends files dropped on the window (desktop). Each file is read into memory
+  /// first: the drop only provides a path, and the bytes are what gets encrypted.
+  Future<void> _sendDroppedFiles(List<String> paths) async {
+    if (paths.isEmpty) return;
+    if (!_room.canSend) {
+      _snack(S.t('notConnected'));
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      for (final path in paths) {
+        final name = _safeName(p.basename(path));
+        Uint8List bytes;
+        try {
+          bytes = await File(path).readAsBytes();
+        } catch (_) {
+          _snack(S.t('fileMissingLocally'));
+          continue;
+        }
+        final error = await _room.sendFile(name, bytes, mimeForName(name));
+        if (error != null) _snack(error);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+      _scrollToEnd();
+    }
+  }
+
   static String _safeName(String name) {
     final cleaned = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
     final short = String.fromCharCodes(cleaned.runes.take(120));
@@ -991,31 +1022,29 @@ class _ChatScreenState extends State<ChatScreen> {
     return text.length > _previewChars ? '${text.substring(0, _previewChars)}\n…' : text;
   }
 
+  /// The in-app media viewer: every image of this room, swipeable, pinch to
+  /// zoom, with the name, the position in the set and a save button. Everything
+  /// is drawn from the decrypted bytes in memory; nothing is written to disk
+  /// unless the user taps save.
   void _openLightbox(FileRef file) {
+    final images = <FileRef>[
+      for (final item in _room.messages)
+        if (item.file != null && _isImage(item.file!)) item.file!,
+    ];
+    var start = images.indexWhere((f) => f.name == file.name && f.size == file.size);
+    if (start < 0) {
+      images.insert(0, file);
+      start = 0;
+    }
     final p = AppScope.read(context).palette;
     showDialog<void>(
       context: context,
       barrierColor: p.scrim,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.all(12),
-        child: Stack(
-          children: [
-            InteractiveViewer(
-              minScale: 0.5,
-              maxScale: 6,
-              child: Center(child: Image.memory(file.bytes, fit: BoxFit.contain)),
-            ),
-            PositionedDirectional(
-              top: 0,
-              end: 0,
-              child: IconButton(
-                icon: Icon(Icons.close, color: p.onScrim),
-                onPressed: () => Navigator.pop(ctx),
-              ),
-            ),
-          ],
-        ),
+      builder: (ctx) => _MediaViewer(
+        files: images,
+        start: start,
+        palette: p,
+        onSave: _saveFile,
       ),
     );
   }
@@ -1029,6 +1058,83 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   static String _formatSize(int bytes) => formatFileSize(bytes);
+
+  /// The chat itself (list, jump button and composer), split out so the desktop
+  /// drop target can wrap it without changing the layout.
+  Widget _bodyColumn(Palette p, List<Object> rows, AppController app) {
+    final me = app.ws.clientId;
+    return Column(
+      children: [
+            Expanded(
+              child: _room.joinState == JoinState.failed
+                  ? _JoinFailed(
+                      message: _room.joinError ?? S.t('joinFailed'),
+                      onRetry: _room.retryJoin,
+                      palette: p,
+                    )
+                  : _room.joinState == JoinState.joining
+                      ? Center(child: Text(S.t('joiningRoom'), style: TextStyle(color: p.textMuted)))
+                      : rows.isEmpty
+                          ? Center(child: Text(S.t('noMessages'), style: TextStyle(color: p.textMuted)))
+                          : ListView.builder(
+                              controller: _scroll,
+                              padding: EdgeInsets.fromLTRB(
+                                12,
+                                12,
+                                12,
+                                12 + MediaQuery.viewInsetsOf(context).bottom,
+                              ),
+                              itemCount: rows.length,
+                              itemBuilder: (context, i) {
+                                final row = rows[i];
+                                if (row is DateTime) {
+                                  return _DateChip(label: _dayLabel(row), palette: p);
+                                }
+                                final item = row as ChatItem;
+                                final key = _itemKeys.putIfAbsent(item.id, () => GlobalKey());
+                                return KeyedSubtree(
+                                  key: key,
+                                  child: _EnteringBubble(
+                                    index: i,
+                                    child: _Bubble(
+                                      item: item,
+                                      mine: item.senderId == me,
+                                      filesSaved: _room.saveFilesLocally(),
+                                      palette: p,
+                                      onMenu: (pos) => _showMenu(item, pos),
+                                      onQuoteTap: _jumpTo,
+                                      onOpenFile: _openFileFromBubble,
+                                      onRetryKey: () {
+                                        if (!_room.requestKeyAgain()) _snack(S.t('keyNoOneOnline'));
+                                      },
+                                      onCancelTransfer: () => _room.cancelFile(item),
+                                      mentionNames: _mentionNames(),
+                                      showTicks: p.showTicks && app.deliveryTicks,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+            ),
+            _Composer(
+              busy: _busy,
+              replyTo: _replyTo,
+              input: _input,
+              focus: _inputFocus,
+              onKey: _onInputKey,
+              onSend: _send,
+              onPickFile: _pickFile,
+              canSend: _room.canSend,
+              joined: _room.joined,
+              palette: p,
+              typingName: _room.typingName,
+              queuedCount: _room.queuedCount,
+              onCloseReply: () => setState(() => _replyTo = null),
+              onTyping: _notifyTyping,
+            ),
+          ],
+    );
+  }
 
   // ------------------------------------------------------------ build helpers
 
@@ -1207,78 +1313,17 @@ class _ChatScreenState extends State<ChatScreen> {
         // resizeToAvoidBottomInset the keyboard pushes the whole column up and
         // the field always sits exactly above the keyboard. The extra bottom
         // padding keeps the last message clear of the composer while it is open.
-        child: Column(
-          children: [
-            Expanded(
-              child: _room.joinState == JoinState.failed
-                  ? _JoinFailed(
-                      message: _room.joinError ?? S.t('joinFailed'),
-                      onRetry: _room.retryJoin,
-                      palette: p,
-                    )
-                  : _room.joinState == JoinState.joining
-                      ? Center(child: Text(S.t('joiningRoom'), style: TextStyle(color: p.textMuted)))
-                      : rows.isEmpty
-                          ? Center(child: Text(S.t('noMessages'), style: TextStyle(color: p.textMuted)))
-                          : ListView.builder(
-                              controller: _scroll,
-                              padding: EdgeInsets.fromLTRB(
-                                12,
-                                12,
-                                12,
-                                12 + MediaQuery.viewInsetsOf(context).bottom,
-                              ),
-                              itemCount: rows.length,
-                              itemBuilder: (context, i) {
-                                final row = rows[i];
-                                if (row is DateTime) {
-                                  return _DateChip(label: _dayLabel(row), palette: p);
-                                }
-                                final item = row as ChatItem;
-                                final key = _itemKeys.putIfAbsent(item.id, () => GlobalKey());
-                                return KeyedSubtree(
-                                  key: key,
-                                  child: _EnteringBubble(
-                                    index: i,
-                                    child: _Bubble(
-                                      item: item,
-                                      mine: item.senderId == me,
-                                      filesSaved: _room.saveFilesLocally(),
-                                      palette: p,
-                                      onMenu: (pos) => _showMenu(item, pos),
-                                      onQuoteTap: _jumpTo,
-                                      onOpenFile: _openFileFromBubble,
-                                      onRetryKey: () {
-                                        if (!_room.requestKeyAgain()) _snack(S.t('keyNoOneOnline'));
-                                      },
-                                      onCancelTransfer: () => _room.cancelFile(item),
-                                      mentionNames: _mentionNames(),
-                                      showTicks: p.showTicks && app.deliveryTicks,
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-            ),
-            _Composer(
-              busy: _busy,
-              replyTo: _replyTo,
-              input: _input,
-              focus: _inputFocus,
-              onKey: _onInputKey,
-              onSend: _send,
-              onPickFile: _pickFile,
-              canSend: _room.canSend,
-              joined: _room.joined,
-              palette: p,
-              typingName: _room.typingName,
-              queuedCount: _room.queuedCount,
-              onCloseReply: () => setState(() => _replyTo = null),
-              onTyping: _notifyTyping,
-            ),
-          ],
-        ),
+        // On Windows (and the other desktop platforms) files can also be
+        // dropped on the window; a phone has no such gesture, so this is skipped.
+        child: _isDesktop && !kIsWeb
+            ? _DropArea(
+                palette: p,
+                onFiles: _sendDroppedFiles,
+                child: _bodyColumn(p, rows, app),
+              )
+            : _bodyColumn(p, rows, app),
       ),
+
       floatingActionButton: _showJump
           ? FloatingActionButton.small(
               tooltip: S.t('jumpToLatest'),
@@ -2074,5 +2119,181 @@ class _TypingDotsState extends State<_TypingDots> with SingleTickerProviderState
     final t = (_controller.value + index * 0.18) % 1.0;
     final value = (t < 0.5 ? t : 1 - t) * 2; // triangle wave 0..1..0
     return value;
+  }
+}
+
+/// Full-screen image viewer for one room: swipe through the images, pinch to
+/// zoom, see where you are in the set, and save the one on screen.
+class _MediaViewer extends StatefulWidget {
+  const _MediaViewer({
+    required this.files,
+    required this.start,
+    required this.palette,
+    required this.onSave,
+  });
+
+  final List<FileRef> files;
+  final int start;
+  final Palette palette;
+  final Future<void> Function(FileRef file) onSave;
+
+  @override
+  State<_MediaViewer> createState() => _MediaViewerState();
+}
+
+class _MediaViewerState extends State<_MediaViewer> {
+  late final PageController _pages = PageController(initialPage: widget.start);
+  late int _index = widget.start;
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final file = widget.files[_index.clamp(0, widget.files.length - 1)];
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: EdgeInsets.zero,
+      child: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: S.t('close'),
+                    icon: Icon(Icons.close, color: p.onScrim),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          file.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: p.onScrim, fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          '${localDigits('${_index + 1}')} / ${localDigits('${widget.files.length}')}',
+                          style: TextStyle(color: p.onScrim.withValues(alpha: 0.7), fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: S.t('saveFile'),
+                    icon: Icon(Icons.download_rounded, color: p.onScrim),
+                    onPressed: () => widget.onSave(file),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: PageView.builder(
+                controller: _pages,
+                itemCount: widget.files.length,
+                onPageChanged: (value) => setState(() => _index = value),
+                itemBuilder: (context, i) {
+                  final current = widget.files[i];
+                  return InteractiveViewer(
+                    minScale: 0.6,
+                    maxScale: 6,
+                    child: Center(
+                      child: Image.memory(
+                        current.bytes,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The desktop drop target: files dragged onto the window are sent to the room.
+/// While a drag hovers, a soft overlay says what will happen, so a drop is never
+/// a surprise.
+class _DropArea extends StatefulWidget {
+  const _DropArea({
+    required this.palette,
+    required this.onFiles,
+    required this.child,
+  });
+
+  final Palette palette;
+  final Future<void> Function(List<String> paths) onFiles;
+  final Widget child;
+
+  @override
+  State<_DropArea> createState() => _DropAreaState();
+}
+
+class _DropAreaState extends State<_DropArea> {
+  bool _hovering = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return DropTarget(
+      onDragEntered: (_) {
+        if (!_hovering) setState(() => _hovering = true);
+      },
+      onDragExited: (_) {
+        if (_hovering) setState(() => _hovering = false);
+      },
+      onDragDone: (details) async {
+        setState(() => _hovering = false);
+        // Only the paths are needed: the bytes are read (and encrypted) inside.
+        await widget.onFiles([for (final file in details.files) file.path]);
+      },
+      child: Stack(
+        children: [
+          widget.child,
+          IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: _hovering ? 1 : 0,
+              duration: const Duration(milliseconds: 140),
+              child: Container(
+                color: p.accent.withValues(alpha: 0.10),
+                alignment: Alignment.center,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+                  decoration: BoxDecoration(
+                    color: p.card,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: p.accent.withValues(alpha: 0.6)),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.file_upload_outlined, color: p.accent, size: 30),
+                      const SizedBox(height: 8),
+                      Text(
+                        S.t('dropToSend'),
+                        style: TextStyle(color: p.text, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

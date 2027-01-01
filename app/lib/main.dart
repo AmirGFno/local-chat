@@ -11,6 +11,7 @@ import 'screens/chat_screen.dart';
 import 'screens/config_screen.dart';
 import 'screens/connecting_screen.dart';
 import 'screens/rooms_screen.dart';
+import 'services/deep_links.dart';
 import 'services/notifications.dart';
 import 'theme/palette.dart';
 import 'widgets/app_background.dart';
@@ -46,6 +47,7 @@ class _LocalChatAppState extends State<LocalChatApp> {
   final AppController _controller = AppController();
   final GlobalKey<NavigatorState> _navigator = GlobalKey<NavigatorState>();
   final GlobalKey<_BannerHostState> _banner = GlobalKey<_BannerHostState>();
+  final DeepLinkService _links = DeepLinkService();
 
   @override
   void initState() {
@@ -54,11 +56,15 @@ class _LocalChatAppState extends State<LocalChatApp> {
     // the room it belongs to.
     _controller.bannerSink = (notification) => _banner.currentState?.show(notification);
     NotificationService.tapHandler = _openRoom;
+    // A localchat:// room link opens that room (Android; other platforms simply
+    // never deliver one).
+    _links.init((link) => _openRoom(link.roomId));
     _controller.init();
   }
 
-  /// Opens a room from a notification tap. A room that is already on screen is
-  /// left alone, so a tap never stacks two copies of the same chat.
+  /// Opens a room from a notification tap or a room link. The room is opened on
+  /// this device's copy: if it is unknown here, the chat screen offers to
+  /// restore it from the host.
   void _openRoom(String roomId) {
     final navigator = _navigator.currentState;
     if (navigator == null) return;

@@ -209,9 +209,25 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        linkChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "local_chat/links")
+        linkChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "initial") {
+                result.success(linkOf(intent))
+            } else {
+                result.notImplemented()
+            }
+        }
     }
 
     private var notifyChannel: MethodChannel? = null
+    private var linkChannel: MethodChannel? = null
+
+    /// `localchat://room?...` links: one that started the app, or one that
+    /// arrived while it was running.
+    private fun linkOf(intent: Intent?): String? {
+        val data = intent?.data ?: return null
+        return if (data.scheme == "localchat") data.toString() else null
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -219,6 +235,8 @@ class MainActivity : FlutterActivity() {
         intent.getStringExtra(EXTRA_ROOM_ID)?.let { roomId ->
             notifyChannel?.invokeMethod("tap", roomId)
         }
+        // A room link opened while the app is running.
+        linkOf(intent)?.let { link -> linkChannel?.invokeMethod("link", link) }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -316,6 +334,32 @@ if "usesCleartextTraffic" not in text:
         "<application",
         '<application\n        android:usesCleartextTraffic="true"',
         1,
+    )
+
+# Room links: localchat://room?host=..&id=..&name=.. opens the app on that room.
+import re
+if "localchat" not in text:
+    filter_block = (
+        '<intent-filter android:autoVerify="false">\n'
+        '                <action android:name="android.intent.action.VIEW"/>\n'
+        '                <category android:name="android.intent.category.DEFAULT"/>\n'
+        '                <category android:name="android.intent.category.BROWSABLE"/>\n'
+        '                <data android:scheme="localchat" android:host="room"/>\n'
+        '            </intent-filter>\n            '
+    )
+    # Inside the MainActivity element, after its existing filters.
+    text = re.sub(
+        r'(<activity\b[^>]*android:name="\.MainActivity"[\s\S]*?)(</activity>)',
+        lambda match: match.group(1) + filter_block + match.group(2),
+        text,
+        count=1,
+    )
+    # The launcher activity must also receive the link when it is already running.
+    text = re.sub(
+        r'(<activity\b[^>]*android:name="\.MainActivity")',
+        r'\1 android:launchMode="singleTop"',
+        text,
+        count=1,
     )
 
 # The message field must rise with the keyboard. adjustResize is the Flutter

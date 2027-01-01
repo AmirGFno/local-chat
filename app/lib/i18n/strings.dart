@@ -365,6 +365,10 @@ class S {
       'fa': 'روم «{name}» و همه پیام‌های ذخیره‌شده‌اش از این دستگاه حذف می‌شود. روی دستگاه‌های دیگر چیزی تغییر نمی‌کند.',
       'en': 'The room "{name}" and its stored messages are removed from this device only. Other devices are not affected.',
     },
+    'dropToSend': {
+      'fa': 'رها کنید تا به روم فرستاده شود',
+      'en': 'Drop to send to this room',
+    },
     'copyDeviceKey': {'fa': 'کپی کلید این دستگاه', 'en': 'Copy this device key'},
     'advancedHint': {
       'fa': 'شماره‌ها: پیام‌های ذخیره‌شده / کلیدهای روم.',
