@@ -187,12 +187,10 @@ const String kGuestPageHtml = r'''<!doctype html>
   #room-view { flex: 1; min-height: 0; display: flex; }
   .chat-card { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 12px 12px; }
   .room-sub { font-size: 12.5px; color: var(--muted); }
-  .games { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; }
-  .games-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; }
-  .games-empty { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
-  .game-lobbies { list-style: none; margin: 6px 0 0; padding: 0; }
-  .game-lobbies li { font-size: 11.5px; color: var(--text); padding: 3px 0; border-top: 1px dashed var(--border); }
-  .game-lobbies li:first-child { border-top: 0; }
+  .guest-note { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+  .file-pick { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+  .who-badge { font-size: 11px; color: var(--muted); margin-inline-start: 4px; }
+  .file-link { color: inherit; text-decoration: underline; word-break: break-all; }
   .key-state { font-size: 12.5px; color: var(--muted); min-height: 1.2em; margin: 4px 2px 0; }
   .typing {
     display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted);
@@ -246,7 +244,8 @@ const String kGuestPageHtml = r'''<!doctype html>
 </style>
 </head>
 <body>
-<div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+<!-- The guest page keeps the plain light/dark theme, so the drifting orbs of
+     the app are left out here. -->
 <div id="app">
   <header>
     <div class="brand">
@@ -276,10 +275,8 @@ const String kGuestPageHtml = r'''<!doctype html>
           <strong id="rooms-title"></strong>
           <button id="refresh" class="btn ghost small" type="button"></button>
         </div>
-        <form id="create-form" class="row">
-          <input id="new-room" maxlength="60">
-          <button id="create" class="btn" type="submit"></button>
-        </form>
+        <!-- A guest cannot create a room: chat and files only. -->
+        <div id="guest-note" class="guest-note"></div>
       </div>
       <div class="card">
         <ul id="room-list"></ul>
@@ -296,21 +293,17 @@ const String kGuestPageHtml = r'''<!doctype html>
           <button id="leave" class="btn ghost small" type="button"></button>
         </div>
         <div id="key-state" class="key-state"></div>
-        <!-- Games: the guest page ships no games yet, so this is the empty state
-             plus the lobbies of this room, kept in step by the host. -->
-        <div id="games" class="games">
-          <div class="games-head">
-            <span class="games-title">🎮</span>
-            <span id="games-title-text" class="games-title-text"></span>
-          </div>
-          <div id="games-empty" class="games-empty"></div>
-          <ul id="game-lobbies" class="game-lobbies"></ul>
-        </div>
         <div id="typing" class="typing" hidden></div>
         <ul id="messages"></ul>
         <form id="send-form">
           <input id="text" maxlength="4000" autocomplete="off">
           <button id="send" class="btn" type="submit"></button>
+          <!-- Guests may send files too; the bytes are encrypted with the room
+               key before they leave the page. -->
+          <label id="pick-file" class="btn ghost small file-pick" for="file">
+            <span aria-hidden="true">📎</span>
+          </label>
+          <input id="file" type="file" hidden>
         </form>
       </div>
     </section>
@@ -351,33 +344,33 @@ const String kGuestPageHtml = r'''<!doctype html>
         title: 'گفتگوی محلی — مهمان', name: 'نام شما', enter: 'ورود', rooms: 'اتاق‌ها', refresh: 'تازه‌سازی',
         newRoom: 'نام اتاق جدید', create: 'ساختن اتاق', join: 'ورود', leave: 'خروج از اتاق',
         send: 'ارسال', type: 'پیام خود را بنویسید', connecting: 'در حال اتصال…', offline: 'قطع ارتباط',
-        reconnect: 'اتصال دوباره', noRooms: 'اتاقی نیست. یک اتاق بسازید.', waitingKey: 'در انتظار کلید اتاق…',
+        reconnect: 'اتصال دوباره', noRooms: 'اتاقی نیست. کسی با برنامه باید اتاق بسازد.', waitingKey: 'در انتظار کلید اتاق…',
         joined: 'وارد شد', left: 'خارج شد', kicked: 'شما از اتاق حذف شدید', deleted: 'این اتاق حذف شد',
         cannotDecrypt: '[این پیام رمزگشایی نشد]', file: '[فایل — در برنامه باز کنید]', members: 'عضو',
         nameNeeded: 'نام را وارد کنید', roomNeeded: 'نام اتاق را وارد کنید', noKey: 'کلید اتاق هنوز نرسیده است',
         typing: '{name} در حال نوشتن…', typingSomeone: 'کسی در حال نوشتن…',
         passwordNeeded: 'این اتاق رمز دارد. رمز را وارد کنید:', wrongPassword: 'رمز اتاق اشتباه است',
         locked: 'این اتاق رمز دارد', notEncrypted: 'بدون رمزنگاری سرتاسری', noPassword: 'رمز اتاق را وارد کنید',
-        gamesTitle: 'بازی‌ها', gamesEmpty: 'هنوز بازی‌ای در این نسخه نیست',
-        lobbiesEmpty: 'لابی فعالی نیست',
-        lobbyWaiting: 'در انتظار بازیکن', lobbyFull: 'پر', lobbyPlaying: 'در حال بازی',
-        lobbyFinished: 'تمام‌شده', lobbyCancelled: 'لغو‌شده'
+        guestNote: 'شما مهمان هستید: چت و ارسال فایل. ساخت اتاق و مدیریت آن با اعضای برنامه است.',
+        guestBadge: 'مهمان', ownerBadge: 'مالک', attach: 'فرستادن فایل (حداکثر ۸ مگابایت)',
+        fileTooBig: 'حجم فایل بیشتر از ۸ مگابایت است.', sendingFile: 'در حال رمزنگاری فایل…',
+        downloadFile: 'دریافت فایل'
       }
     : {
         title: 'Local chat — guest', name: 'Your name', enter: 'Enter', rooms: 'Rooms', refresh: 'Refresh',
         newRoom: 'New room name', create: 'Create room', join: 'Join', leave: 'Leave room',
         send: 'Send', type: 'Write a message', connecting: 'Connecting…', offline: 'Disconnected',
-        reconnect: 'Reconnect', noRooms: 'No rooms yet. Create one.', waitingKey: 'Waiting for the room key…',
+        reconnect: 'Reconnect', noRooms: 'No rooms yet. Somebody with the app has to create one.', waitingKey: 'Waiting for the room key…',
         joined: 'joined', left: 'left', kicked: 'You were removed from the room', deleted: 'This room was deleted',
         cannotDecrypt: '[could not decrypt this message]', file: '[file — open it in the app]', members: 'members',
         nameNeeded: 'Enter your name', roomNeeded: 'Enter a room name', noKey: 'The room key has not arrived yet',
         typing: '{name} is typing…', typingSomeone: 'Someone is typing…',
         passwordNeeded: 'This room has a password. Enter it:', wrongPassword: 'Wrong room password',
         locked: 'Password protected', notEncrypted: 'No end-to-end encryption', noPassword: 'Enter the room password',
-        gamesTitle: 'Games', gamesEmpty: 'No games in this build yet',
-        lobbiesEmpty: 'No active lobbies',
-        lobbyWaiting: 'Waiting for players', lobbyFull: 'Full', lobbyPlaying: 'Playing',
-        lobbyFinished: 'Finished', lobbyCancelled: 'Cancelled'
+        guestNote: 'You are a guest: chat and send files. Creating and managing rooms is for app members.',
+        guestBadge: 'guest', ownerBadge: 'owner', attach: 'Send a file (max 8 MB)',
+        fileTooBig: 'The file is larger than 8 MB.', sendingFile: 'Encrypting the file…',
+        downloadFile: 'Download file'
       };
 
   // ---------------------------------------------------------------- state
@@ -400,7 +393,6 @@ const String kGuestPageHtml = r'''<!doctype html>
   var roomHasPassword = false;
   // Kept for this page only, so a reconnect does not ask again. Never stored.
   var roomPassword = '';
-  var lobbies = [];         // active game lobbies of this room (from the host)
   var wantRooms = false;
 
   // ---------------------------------------------------------------- base64 / bytes
@@ -446,9 +438,12 @@ const String kGuestPageHtml = r'''<!doctype html>
   function unwrapRoomKey(rid, fromId, fromPub, blob) {
     return openWith(wrappingKey(fromPub, rid), blob, enc.encode('wrap|' + rid + '|' + fromId + '|' + me));
   }
-  function encryptText(rid, senderId, timestamp, key, text) {
-    var plain = enc.encode(JSON.stringify({ v: 1, text: text }));
+  function encryptPayload(rid, senderId, timestamp, key, obj) {
+    var plain = enc.encode(JSON.stringify(obj));
     return sealWith(key, plain, enc.encode('msg|' + rid + '|' + senderId + '|' + timestamp));
+  }
+  function encryptText(rid, senderId, timestamp, key, text) {
+    return encryptPayload(rid, senderId, timestamp, key, { v: 1, text: text });
   }
   function decryptItem(item, keys) {
     for (var i = 0; i < keys.length; i++) {
@@ -457,7 +452,14 @@ const String kGuestPageHtml = r'''<!doctype html>
         var obj = JSON.parse(plain);
         if (obj && obj.v === 1) {
           if (typeof obj.text === 'string') return { text: obj.text };
-          if (obj.file) return { file: true };
+          if (obj.file) {
+            return {
+              file: true,
+              name: obj.file.name,
+              mime: obj.file.mime,
+              data: typeof obj.file.data === 'string' ? obj.file.data : null
+            };
+          }
           return { text: '' };
         }
         return { text: plain }; // old plain text, shown as it is
@@ -519,48 +521,39 @@ const String kGuestPageHtml = r'''<!doctype html>
     send({ type: 'typing', roomId: roomId });
   }
 
-  function lobbyStatusLabel(status) {
-    if (status === 'full') return T.lobbyFull;
-    if (status === 'playing') return T.lobbyPlaying;
-    if (status === 'finished') return T.lobbyFinished;
-    if (status === 'cancelled') return T.lobbyCancelled;
-    return T.lobbyWaiting;
-  }
-
-  /// The games block of the room view: no playable game ships yet, so it shows
-  /// the empty state and the lobbies the host reports.
-  function renderGames() {
-    var title = $('games-title-text');
-    var empty = $('games-empty');
-    var list = $('game-lobbies');
-    if (!title || !empty || !list) return;
-    title.textContent = T.gamesTitle;
-    empty.textContent = lobbies.length ? T.lobbiesEmpty : T.gamesEmpty;
-    list.textContent = '';
-    lobbies.forEach(function (lobby) {
-      var names = (lobby.players || []).map(function (p) { return p.name || '…'; }).join(', ');
-      var extra = [];
-      if ((lobby.queue || []).length) extra.push((lobby.queue || []).length + '⏳');
-      if ((lobby.spectators || []).length) extra.push((lobby.spectators || []).length + '👁');
-      var line = (lobby.gameId || '') + ' · ' + lobbyStatusLabel(lobby.status) + ' · ' +
-        (lobby.players || []).length + '/' + lobby.maxPlayers + (names ? ' · ' + names : '') +
-        (extra.length ? ' · ' + extra.join(' ') : '');
-      list.appendChild(el('li', '', line));
-    });
-  }
-
   function renderRoom() {
     var list = $('messages');
     list.textContent = '';
     items.forEach(function (it) {
       if (it.kind === 'notice') { list.appendChild(el('li', 'notice', it.text)); return; }
       var li = el('li', 'msg ' + (it.senderId === me ? 'mine' : 'other'));
-      if (it.senderId !== me) li.appendChild(el('div', 'who', it.senderName));
+      if (it.senderId !== me) {
+        var who = el('div', 'who', it.senderName);
+        // Two different badges: the room owner and a browser guest.
+        if (it.senderOwner) who.appendChild(el('span', 'who-badge', '👑 ' + T.ownerBadge));
+        if (it.senderGuest) who.appendChild(el('span', 'who-badge', '🌐 ' + T.guestBadge));
+        li.appendChild(who);
+      } else if (it.senderGuest) {
+        var mineWho = el('div', 'who', T.guestBadge);
+        li.appendChild(mineWho);
+      }
       var body = it.state === 'ok' ? it.text
         : it.state === 'file' ? T.file
         : it.state === 'pending' ? '…'
         : T.cannotDecrypt;
-      li.appendChild(el('div', 'body', body));
+      if (it.state === 'file' && it.file && it.file.data) {
+        // The bytes were sent inside the message, so a guest can download them.
+        var link = document.createElement('a');
+        link.className = 'file-link';
+        link.textContent = '📎 ' + (it.file.name || T.downloadFile);
+        link.href = 'data:' + (it.file.mime || 'application/octet-stream') + ';base64,' + it.file.data;
+        link.download = it.file.name || 'file';
+        var bodyBox = el('div', 'body');
+        bodyBox.appendChild(link);
+        li.appendChild(bodyBox);
+      } else {
+        li.appendChild(el('div', 'body', body));
+      }
       li.appendChild(el('div', 'time', new Date(it.timestamp).toLocaleTimeString(fa ? 'fa-IR' : undefined, { hour: '2-digit', minute: '2-digit' })));
       list.appendChild(li);
     });
@@ -671,27 +664,6 @@ const String kGuestPageHtml = r'''<!doctype html>
         }
         status(String(msg.message || 'error'), true);
         return;
-      case 'game_lobbies':
-        if (msg.roomId === roomId) {
-          lobbies = msg.lobbies || [];
-          renderGames();
-        }
-        return;
-      case 'game_lobby_state':
-      case 'game_lobby_created':
-        if (msg.lobby && msg.lobby.roomId === roomId) {
-          var idx = -1;
-          for (var i = 0; i < lobbies.length; i++) if (lobbies[i].lobbyId === msg.lobby.lobbyId) idx = i;
-          if (idx >= 0) lobbies[idx] = msg.lobby; else lobbies.push(msg.lobby);
-          renderGames();
-        }
-        return;
-      case 'game_lobby_closed':
-        if (msg.roomId === roomId) {
-          lobbies = lobbies.filter(function (l) { return l.lobbyId !== msg.lobbyId; });
-          renderGames();
-        }
-        return;
       case 'room_password_changed':
         if (msg.roomId === roomId) {
           roomHasPassword = msg.hasPassword === true;
@@ -767,8 +739,6 @@ const String kGuestPageHtml = r'''<!doctype html>
     var payload = { type: 'join_room', roomId: id, publicKey: pubB64 };
     if (secret) payload.password = secret;
     send(payload);
-    lobbies = [];
-    renderGames();
   }
 
   function leftRoom(reason) {
@@ -803,8 +773,6 @@ const String kGuestPageHtml = r'''<!doctype html>
     items = [];
     seen = new Set();
     (msg.history || []).forEach(function (h) { addItem(h, false); });
-    // The games block mirrors the host's lobbies of this room.
-    send({ type: 'game_lobby_list', roomId: roomId });
     if (!roomEncrypted) {
       // Plaintext room: no key at all, nothing to wait for.
       setKeyState(T.notEncrypted);
@@ -891,7 +859,8 @@ const String kGuestPageHtml = r'''<!doctype html>
     var senderName = (members.get(h.senderId) || {}).name || h.senderName || '';
     var it = {
       id: h.id, senderId: h.senderId, senderName: senderName, timestamp: h.timestamp,
-      iv: h.iv, ciphertext: h.ciphertext, mac: h.mac, kind: 'msg', state: 'pending', text: ''
+      iv: h.iv, ciphertext: h.ciphertext, mac: h.mac, kind: 'msg', state: 'pending', text: '',
+      senderGuest: h.senderGuest === true, senderOwner: h.senderOwner === true
     };
     // Rooms without end-to-end encryption carry plain text.
     if (typeof h.text === 'string' && h.encrypted === false) {
@@ -906,7 +875,11 @@ const String kGuestPageHtml = r'''<!doctype html>
     var keys = keysFor(roomId);
     var out = keys.length ? decryptItem(it, keys) : null;
     if (!out) { it.state = keys.length ? 'bad' : 'pending'; return; }
-    if (out.file) { it.state = 'file'; return; }
+    if (out.file) {
+      it.state = 'file';
+      it.file = { name: out.name, mime: out.mime, data: out.data };
+      return;
+    }
     it.state = 'ok';
     it.text = out.text;
   }
@@ -938,14 +911,6 @@ const String kGuestPageHtml = r'''<!doctype html>
     connect();
   }
 
-  function onCreate(ev) {
-    ev.preventDefault();
-    var name = $('new-room').value.trim();
-    if (!name) { status(T.roomNeeded, true); return; }
-    $('new-room').value = '';
-    send({ type: 'create_room', name: name.slice(0, 60) });
-  }
-
   function onSend(ev) {
     ev.preventDefault();
     var input = $('text');
@@ -970,10 +935,61 @@ const String kGuestPageHtml = r'''<!doctype html>
     renderRoom();
   }
 
+  /// Guests may send files: the bytes are encrypted with the room key and
+  /// travel inside one message (the app reads this format).
+  var kMaxGuestFileBytes = 8 * 1024 * 1024;
+
+  function sendFile(file) {
+    if (!file || !roomId) return;
+    if (!roomEncrypted) { setKeyState(T.notEncrypted); return; }
+    if (file.size > kMaxGuestFileBytes) { status(T.fileTooBig, true); return; }
+    var keys = keysFor(roomId);
+    if (!keys.length) { setKeyState(T.noKey); return; }
+    status(T.sendingFile, false);
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var bytes = new Uint8Array(reader.result);
+        var chunk = 0x8000;
+        var raw = '';
+        for (var i = 0; i < bytes.length; i += chunk) {
+          raw += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+        }
+        var data = btoa(raw);
+        var id = hexId();
+        var ts = Date.now();
+        var blob = encryptPayload(roomId, me, ts, keys[0], {
+          v: 1,
+          file: {
+            name: file.name,
+            mime: file.type || 'application/octet-stream',
+            size: file.size,
+            data: data
+          }
+        });
+        var ok = send({
+          type: 'message', roomId: roomId, id: id,
+          iv: blob.iv, ciphertext: blob.ciphertext, mac: blob.mac, timestamp: ts
+        });
+        status('', false);
+        if (!ok) { status(T.offline, true); return; }
+        seen.add(id);
+        items.push({
+          id: id, senderId: me, senderName: myName, timestamp: ts, kind: 'msg', state: 'file',
+          senderGuest: true, file: { name: file.name, mime: file.type, data: data }
+        });
+        renderRoom();
+      } catch (e) {
+        status(T.fileTooBig, true);
+      }
+    };
+    reader.onerror = function () { status(T.fileTooBig, true); };
+    reader.readAsArrayBuffer(file);
+  }
+
   function init() {
     $('name').value = (function () { try { return localStorage.getItem('localchat.guestName') || ''; } catch (e) { return ''; } })();
     $('name-form').addEventListener('submit', onEnter);
-    $('create-form').addEventListener('submit', onCreate);
     $('send-form').addEventListener('submit', onSend);
     $('text').addEventListener('input', sendTyping);
     $('refresh').addEventListener('click', function () { send({ type: 'list_rooms' }); });
@@ -982,6 +998,11 @@ const String kGuestPageHtml = r'''<!doctype html>
       leftRoom('');
     });
     $('reconnect').addEventListener('click', connect);
+    $('file').addEventListener('change', function (ev) {
+      var picked = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      sendFile(picked);
+    });
     applyStrings();
     show('name-view');
   }
@@ -995,8 +1016,8 @@ const String kGuestPageHtml = r'''<!doctype html>
     $('enter').textContent = T.enter;
     $('rooms-title').textContent = T.rooms;
     $('refresh').textContent = T.refresh;
-    $('new-room').placeholder = T.newRoom;
-    $('create').textContent = T.create;
+    $('guest-note').textContent = T.guestNote;
+    $('pick-file').title = T.attach;
     $('leave').textContent = T.leave;
     $('text').placeholder = T.type;
     $('send').textContent = T.send;
