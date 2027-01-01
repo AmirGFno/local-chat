@@ -1,4 +1,4 @@
-import 'dart:math';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -279,7 +279,7 @@ class _ChatBackgroundPainter extends CustomPainter {
 
   /// Faded Telegram geometry: a few soft circles and rounded squares.
   void _tgShapes(Canvas canvas, Size size) {
-    final r = Random(91);
+    final r = math.Random(91);
     final paint = Paint()..color = palette.accent.withValues(alpha: 0.07);
     final paintSoft = Paint()..color = palette.accentSoft.withValues(alpha: 0.10);
     for (var i = 0; i < 7; i++) {
@@ -343,7 +343,7 @@ class _ChatBackgroundPainter extends CustomPainter {
     final t = _clock.value;
     final cols = (size.width / colW).ceil();
     for (var i = 0; i < cols; i++) {
-      final r = Random(i * 97 + 3);
+      final r = math.Random(i * 97 + 3);
       final speed = 0.25 + r.nextDouble() * 0.5; // screens per cycle
       final offset = r.nextDouble();
       final period = size.height + 200;
@@ -388,7 +388,7 @@ class _ChatBackgroundPainter extends CustomPainter {
   /// Circuit: fixed traces with light pulses running along them. The pulses use
   /// whole-number speeds, so the 30 s loop of the clock repeats seamlessly.
   void _circuit(Canvas canvas, Size size) {
-    final r = Random(11);
+    final r = math.Random(11);
     final t = _clock.value;
     final line = Paint()
       ..color = palette.accent.withValues(alpha: 0.18)
@@ -449,7 +449,7 @@ class _ChatBackgroundPainter extends CustomPainter {
     final t = _clock.value;
     final paint = Paint();
     for (var i = 0; i < 70; i++) {
-      final r = Random(i * 31 + 5);
+      final r = math.Random(i * 31 + 5);
       final x = r.nextDouble() * size.width;
       final speed = 0.3 + r.nextDouble() * 0.7;
       final phase = r.nextDouble();
@@ -503,7 +503,7 @@ class _ChatBackgroundPainter extends CustomPainter {
   }
 
   void _shapes(Canvas canvas, Size size) {
-    final r = Random(21);
+    final r = math.Random(21);
     final paint = Paint()..color = palette.accent.withValues(alpha: 0.06);
     for (var i = 0; i < 9; i++) {
       final center = Offset(r.nextDouble() * size.width, r.nextDouble() * size.height);
@@ -523,7 +523,7 @@ class _ChatBackgroundPainter extends CustomPainter {
   }
 
   void _paper(Canvas canvas, Size size) {
-    final r = Random(5);
+    final r = math.Random(5);
     final paint = Paint()..color = palette.textMuted.withValues(alpha: 0.05);
     final count = (size.width * size.height / 900).clamp(0, 2500).toInt();
     for (var i = 0; i < count; i++) {
