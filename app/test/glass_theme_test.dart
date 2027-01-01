@@ -13,10 +13,42 @@ void main() {
   });
 
   test('other palettes stay solid with no gradient', () {
-    for (final id in ['hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight']) {
+    for (final id in ['hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight', 'telegram']) {
       final p = Palette.of(id);
       expect(p.blur, 0, reason: id);
       expect(p.backgroundGradient, isNull, reason: id);
+    }
+  });
+
+  test('telegram palette is flat, blue, with white own-bubble text and ticks', () {
+    final tg = Palette.of('telegram');
+    expect(identical(tg, Palette.telegram), isTrue);
+    expect(tg.dark, isFalse);
+    expect(tg.bubbleCorners, isTrue);
+    expect(tg.showTicks, isTrue);
+    expect(tg.bubbleMineText, isNotNull);
+    // Telegram own bubbles are blue with white text, others are white.
+    expect(tg.bubbleMine, isA<Color>());
+    expect(tg.bubbleOther, isA<Color>());
+    expect(tg.bubbleText(true), tg.bubbleMineText!);
+    expect(tg.bubbleText(false), tg.text);
+  });
+
+  test('telegram bubble corners are asymmetric, other themes stay round', () {
+    final tg = Palette.telegram;
+    final mine = tg.bubbleRadius(true) as BorderRadius;
+    final other = tg.bubbleRadius(false) as BorderRadius;
+    // Own bubble: sharper bottom-right corner (sender side).
+    expect(mine.bottomRight, Radius.circular(4));
+    expect(other.bottomLeft, Radius.circular(4));
+    // The other corners stay round in both directions.
+    expect(mine.topLeft, Radius.circular(14));
+    expect(other.topRight, Radius.circular(14));
+    // Existing themes keep the plain round shape.
+    for (final id in ['hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight', 'glass']) {
+      final p = Palette.of(id);
+      expect(p.bubbleRadius(true) as BorderRadius, BorderRadius.circular(14), reason: id);
+      expect(p.bubbleRadius(false) as BorderRadius, BorderRadius.circular(14), reason: id);
     }
   });
 

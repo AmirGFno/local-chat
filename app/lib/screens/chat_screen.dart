@@ -1349,8 +1349,8 @@ class _Bubble extends StatelessWidget {
         ),
       ItemState.ready => LinkedText(
           text: item.text ?? '',
-          style: TextStyle(color: p.text),
-          linkColor: p.accent,
+          style: TextStyle(color: p.bubbleText(mine)),
+          linkColor: p.bubbleText(mine),
         ),
     };
 
@@ -1368,7 +1368,7 @@ class _Bubble extends StatelessWidget {
           constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.75),
           decoration: BoxDecoration(
             color: mine ? p.bubbleMine : p.bubbleOther,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: p.bubbleRadius(mine),
             border: Border.all(color: mine ? p.accent.withValues(alpha: 0.4) : p.border),
             boxShadow: p.dark ? [BoxShadow(color: p.glow, blurRadius: 8)] : null,
           ),
@@ -1414,13 +1414,20 @@ class _Bubble extends StatelessWidget {
                               children: [
                                 Text(
                                   reply.senderName,
-                                  style: TextStyle(color: p.accent, fontSize: 11, fontWeight: FontWeight.bold),
+                                  style: TextStyle(
+                                    color: p.bubbleText(mine),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
                                 Text(
                                   reply.snippet,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(color: p.textMuted, fontSize: 12),
+                                  style: TextStyle(
+                                    color: p.bubbleText(mine).withValues(alpha: 0.7),
+                                    fontSize: 12,
+                                  ),
                                 ),
                               ],
                             ),
@@ -1437,18 +1444,29 @@ class _Bubble extends StatelessWidget {
                 const SizedBox(height: 4),
                 LinkedText(
                   text: item.caption!,
-                  style: TextStyle(color: p.text),
-                  linkColor: p.accent,
+                  style: TextStyle(color: p.bubbleText(mine)),
+                  linkColor: p.bubbleText(mine),
                 ),
               ],
               const SizedBox(height: 2),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(item.timeLabel, style: TextStyle(color: p.textMuted, fontSize: 11)),
+                  Text(
+                    item.timeLabel,
+                    style: TextStyle(
+                      color: (p.bubbleMineText != null && mine)
+                          ? p.bubbleMineText!.withValues(alpha: 0.85)
+                          : p.textMuted,
+                      fontSize: 11,
+                    ),
+                  ),
                   if (mine && item.sendStatus != null) ...[
                     const SizedBox(width: 4),
-                    _StatusIcon(status: item.sendStatus!, palette: p),
+                    if (p.showTicks && item.sendStatus == SendStatus.sent)
+                      const Icon(Icons.done_all, size: 13, color: Colors.white),
+                    else
+                      _StatusIcon(status: item.sendStatus!, palette: p),
                   ],
                 ],
               ),
