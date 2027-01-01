@@ -1,5 +1,4 @@
 import 'dart:math';
-import 'dart:ui' show HSV;
 
 import 'package:flutter/material.dart';
 
@@ -225,9 +224,11 @@ class _ChatBackgroundPainter extends CustomPainter {
   /// and lightness are kept, so the result still fits the theme.
   static Color _shiftHue(Color color, double deg) {
     if (deg == 0) return color;
-    final hsv = HSV.fromColor(color);
+    final hsv = HSVColor.fromColor(color);
     final h = (hsv.hue + deg) % 360;
-    return HSV.fromColor(color).withHsv(h, hsv.saturation, hsv.value).toColor();
+    return HSVColor.fromColor(color)
+        .withHsv(h, hsv.saturation, hsv.value)
+        .toColor();
   }
 
   // Matrix rain: each column has a bright head and a short dim tail.

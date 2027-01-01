@@ -1110,7 +1110,6 @@ class _ChatScreenState extends State<ChatScreen> {
       // The composer lives in the body column (see build): with this flag the
       // whole column is resized so the keyboard never covers the input field.
       resizeToAvoidBottomInset: true,
-      ),
     ),
   );
   }
