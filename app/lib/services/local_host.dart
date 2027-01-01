@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -521,7 +522,7 @@ class LocalHost {
 }
 
 /// UTF-16 (wide) code units, as Windows APIs expect.
-Uint16List _toUtf16(String value) => value.toList().toUint16List();
+Uint16List _toUtf16(String value) => value.codeUnits.toUint16List();
 
 /// Minimal Win32 bindings used to start the Node host without a console
 /// window. Only used on Windows; the call sites are guarded by
@@ -553,12 +554,12 @@ class _Win32 {
     final u16 = _toUtf16(path);
     final handle = _createFile(
       u16.ptr,
-      0x40000000, // GENERIC_WRITE
-      0x7, // FILE_SHARE_READ | FILE_SHARE_WRITE
+      0x40000000 as Uint32, // GENERIC_WRITE
+      0x7 as Uint32, // FILE_SHARE_READ | FILE_SHARE_WRITE
       Pointer.null,
-      3, // OPEN_ALWAYS
-      0x80, // FILE_ATTRIBUTE_NORMAL
-      0,
+      3 as Uint32, // OPEN_ALWAYS
+      0x80 as Uint32, // FILE_ATTRIBUTE_NORMAL
+      0 as Uint64,
     );
     // u16 is a plain Uint16List (not malloc memory): the GC collects it.
     // INVALID_HANDLE_VALUE (-1) means the file could not be opened.
@@ -566,7 +567,7 @@ class _Win32 {
   }
 
   static bool setInherit(int handle) =>
-      _setHandleInformation(handle as Uint64, 1, 1) != 0;
+      _setHandleInformation(handle as Uint64, 1 as Uint32, 1 as Uint32) != 0;
 
   static bool closeHandle(int handle) => _closeHandle(handle as Uint64) != 0;
 
