@@ -80,7 +80,6 @@ jobs:
           path: app/analyze.log
           if-no-files-found: warn
 
-
       - name: Run app tests (WebSocket protocol, guest page, LAN address, glass theme)
         run: flutter test
 
