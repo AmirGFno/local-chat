@@ -1,5 +1,6 @@
 // The glass theme is a palette with blur and a gradient. Every other palette
 // must stay solid, so existing themes look exactly as before.
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_chat/theme/palette.dart';
 

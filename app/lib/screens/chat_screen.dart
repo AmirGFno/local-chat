@@ -1464,7 +1464,7 @@ class _Bubble extends StatelessWidget {
                   if (mine && item.sendStatus != null) ...[
                     const SizedBox(width: 4),
                     if (p.showTicks && item.sendStatus == SendStatus.sent)
-                      const Icon(Icons.done_all, size: 13, color: Colors.white),
+                      const Icon(Icons.done_all, size: 13, color: Colors.white)
                     else
                       _StatusIcon(status: item.sendStatus!, palette: p),
                   ],
