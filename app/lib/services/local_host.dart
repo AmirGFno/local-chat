@@ -713,7 +713,19 @@ final class _ProcessInfo extends Struct {
 
 /// Outcome of a Win32 process creation. [errorCode] is 0 on success; on
 /// failure it holds the Win32 error code of the failed CreateProcess call.
-record _SpawnOutcome(int process, int thread, int pid, int errorCode) {}
+final class _SpawnOutcome {
+  const _SpawnOutcome(this.process, this.thread, this.pid, this.errorCode);
+
+  /// The child's process and thread handles (0 when the call failed).
+  final int process;
+  final int thread;
+
+  /// The child's process id.
+  final int pid;
+
+  /// Win32 error code of the failed CreateProcess call, 0 on success.
+  final int errorCode;
+}
 
 /// Starts a Windows child process with `CREATE_NO_WINDOW`, so no console
 /// window opens or flickers. stdout/stderr are redirected to files, which

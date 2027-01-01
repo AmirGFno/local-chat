@@ -98,10 +98,11 @@ class ChatItem {
   /// The sender's permanent user code (null for messages from older apps).
   final String? senderCode;
   final String senderName;
-  final int timestamp;
-  final String iv;
-  final String ciphertext;
-  final String mac;
+  /// Not final: editing a message stores a new encrypted payload here.
+  int timestamp;
+  String iv;
+  String ciphertext;
+  String mac;
   /// The sender's bundled avatar id (null means the identity-colour circle).
   final String? avatarId;
   /// The sender's stable identity colour index (0 when the sender is unknown).

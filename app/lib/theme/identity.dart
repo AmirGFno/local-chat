@@ -1,3 +1,5 @@
+import 'dart:math' as Math;
+
 import 'package:flutter/material.dart';
 
 /// Identity colours and bundled avatars.
@@ -97,7 +99,9 @@ class IdentityAvatar extends StatelessWidget {
           : Text(
               initial,
               style: TextStyle(
-                color: color.luminance > 0.5 ? const Color(0xFF111827) : Colors.white,
+                color: color.computeLuminance() > 0.5
+                    ? const Color(0xFF111827)
+                    : Colors.white,
                 fontWeight: FontWeight.w700,
                 fontSize: size * 0.45,
               ),
