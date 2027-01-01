@@ -97,7 +97,9 @@ Release/
 
 میزبان (ویندوز یا اندروید) همان پورت `8080` را برای صفحهٔ مرورگر هم باز می‌کند. دستگاهی که برنامه ندارد، آدرس `http://<IP>:8080` را در مرورگر باز می‌کند، نام می‌گذارد، و می‌تواند اتاق بسازد، فهرست اتاق‌ها را ببیند، وارد شود و گفتگو کند. رمزنگاری همان است که برنامه استفاده می‌کند (X25519، HKDF-SHA256، AES-256-GCM)، پس پیام‌ها برای کاربران برنامه خوانا هستند.
 
-- مهمان وب **نمی‌تواند** مدیریت کند: حذف اتاق، تغییر نام یا تنظیمات، حذف عضو، و حذف پیام برای همه. سرور این فرمان‌ها را از هر اتصال مرورگری رد می‌کند (اتصال مرورگر هدر `Origin` دارد و برنامه ندارد). این یک محافظ برای مرورگر است، نه احراز هویت.
+- روم رمزدار: مهمان وب پیش از ورود یک دیالوگ رمز می‌بیند (`prompt`) و تا تأیید رمز هیچ درخواستی فرستاده نمی‌شود؛ رمز فقط تا پایان همان صفحه نگه داشته می‌شود.
+- روم بدون رمزنگاری سرتاسری در صفحهٔ مهمان با نشان «بدون رمزنگاری» و ارسال متن ساده پشتیبانی می‌شود.
+- مهمان وب **نمی‌تواند** مدیریت کند: حذف اتاق، تغییر نام یا تنظیمات، حذف عضو، حذف پیام برای همه، و تعیین/برداشتن رمز روم. سرور این فرمان‌ها را از هر اتصال مرورگری رد می‌کند (اتصال مرورگر هدر `Origin` دارد و برنامه ندارد). این یک محافظ برای مرورگر است، نه احراز هویت.
 - صفحه کاملاً آفلاین است (بدون CDN)، چون دستگاه‌های هات‌اسپات اینترنت ندارند.
 - صفحه با `node scripts/build-guest-page.js` (در پوشهٔ `server/`) ساخته می‌شود و هم در `server/web/guest.html` و هم در `app/lib/server/guest_page.dart` ذخیره می‌شود. تست‌ها اگر نسخه‌ها ناهمگون باشند شکست می‌خورند.
 - `server/web/vendor.js` بسته‌ای از `@noble/curves`، `@noble/hashes` و `@noble/ciphers` (نسخه‌های 2.5.x) است که یک‌بار ساخته و در ریپو نگه داشته می‌شود.
@@ -207,6 +209,26 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 - نام کاربر، زمان و اندازهٔ پیام به‌صورت متن ساده دیده می‌شوند؛ فقط محتوای پیام رمزنگاری می‌شود.
 - اگر تنها عضو دارای کلید خارج شود، عضو بعدی کلید جدیدی نمی‌گیرد؛ در آن حالت باید از روم خارج و دوباره وارد شد.
 
+### ۸٫۱ رمز روم (کنترل دسترسی، جدا از رمزنگاری)
+
+رمز روم فقط تعیین می‌کند **چه کسی می‌تواند وارد شود**؛ هیچ چیزی را رمزنگاری نمی‌کند.
+
+- حداقل ۴ و حداکثر ۶۴ نویسه. سرور فقط **هش + salt** را در حافظه نگه می‌دارد (Node: `scrypt`، هاست داخلی Dart: PBKDF2-HMAC-SHA256). رمز خام هرگز ذخیره، لاگ یا به هیچ کلاینتی فرستاده نمی‌شود؛ `room_created`/`room_joined`/`rooms` فقط `hasPassword: true/false` را می‌گویند.
+- کدهای خطا: `ROOM_PASSWORD_REQUIRED`، `ROOM_PASSWORD_INVALID`، `PASSWORD_TOO_SHORT`، `PASSWORD_TOO_LONG`. کلاینت با دیدن این کدها دیالوگ رمز را نشان می‌دهد و اجازهٔ تلاش دوباره می‌دهد.
+- تا وقتی رمز درست تأیید نشود، سرور نه اعضا، نه تاریخچه و نه کلید روم را برمی‌گرداند.
+- `set_room_password` / `clear_room_password` فقط با `ownerToken` مالک. تغییر رمز فقط برای ورودهای بعدی است و **اعضای حاضر را بیرون نمی‌کند**؛ رویداد `room_password_changed` به همه می‌رسد.
+- پس از خروج از روم، برای ورود دوباره رمز دوباره پرسیده می‌شود (رمز فقط تا پایان همان نشست در حافظهٔ RAM است).
+- آیکن کلید (رمز روم) از آیکن قفل (رمزنگاری) جدا و متفاوت است: در لیست روم‌ها، هدر چت و دیالوگ اطلاعات روم.
+- مهمان وب (`guest.html`) هم قبل از ورود دیالوگ/فرم رمز را می‌بیند؛ لینک `localchat://` هم پس از باز شدن روم، در صورت نیاز دیالوگ رمز را نشان می‌دهد.
+
+### ۸٫۲ خاموش/روشن کردن رمزنگاری سرتاسری برای یک روم
+
+- پیش‌فرض هر روم (و روم‌های قدیمی) `encryptionEnabled: true` است؛ مهاجرت لازم نیست.
+- فقط مالک می‌تواند تغییرش دهد و اپ قبل از خاموش کردن، هشدار صریح نشان می‌دهد: پیام‌های جدید رمزنگاری نمی‌شوند، سرور می‌تواند آن‌ها را بخواند و روی دستگاه بدون رمز ذخیره می‌شوند.
+- هر پیام پرچم خودش را دارد (`encrypted: true` همراه پاکت، یا `encrypted: false` همراه `text`). بنابراین پیام‌های رمزنگاری‌شدهٔ قبلی همان روم با کلید رومِ موجود همچنان رمزگشایی می‌شوند و کلید روم پاک نمی‌شود.
+- در روم بدون رمزنگاری فقط متن ساده فرستاده می‌شود (فایل/پاسخ/فوروارد نیاز به پاکت دارند و غیرفعالند) و در بالای چت یک نوار قرمز «بدون رمزنگاری سرتاسری» دیده می‌شود. تاریخچهٔ آن روم روی دستگاه هم بدون رمز ذخیره می‌شود — این تنها استثنای قانون «هیچ متن ساده‌ای روی دیسک» است و در UI هم صریح گفته می‌شود.
+- سرور با هر روم مطابق تنظیم خودش رفتار می‌کند: روم رمزنگاری‌شده پیام متنی را رد می‌کند و روم بدون رمزنگاری پاکت را.
+
 ## ۹. CI (GitHub Actions)
 
 با push روی `main`:
@@ -228,13 +250,16 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 |------|--------|-------|
 | `join` | `name`, `publicKey` | ورود؛ `publicKey` کلید X25519 به‌صورت base64 (۳۲ بایت) |
 | `list_rooms` | — | لیست روم‌ها |
-| `create_room` | `name` | ساخت روم؛ پاسخ `room_created` (همراه `ownerToken` فقط برای سازنده) |
-| `join_room` | `roomId`, `publicKey`, `ownerToken`? | ورود به روم؛ با `ownerToken` معتبر، مالکیت دوباره برقرار می‌شود. پاسخ `room_joined` |
+| `create_room` | `name`, `password`?, `encryptionEnabled`? | ساخت روم؛ `password` حداقل ۴ نویسه و `encryptionEnabled` پیش‌فرض `true`. پاسخ `room_created` (همراه `ownerToken` فقط برای سازنده) |
+| `join_room` | `roomId`, `publicKey`, `ownerToken`?, `password`? | ورود به روم؛ با `ownerToken` معتبر، مالکیت دوباره برقرار می‌شود. روم رمزدار بدون رمز درست هیچ چیز (نه اعضا، نه تاریخچه، نه کلید) برنمی‌گرداند. پاسخ `room_joined` |
+| `set_room_password` | `roomId`, `ownerToken`, `password` | فقط مالک؛ رمز جدید (هش+salt، بدون اخراج اعضای حاضر) |
+| `clear_room_password` | `roomId`, `ownerToken` | فقط مالک؛ برداشتن رمز |
+| `set_room_settings` | `roomId`, `ownerToken`, `roomIcon`?, `deletedMessageMode`?, `encryptionEnabled`? | فقط مالک؛ روشن/خاموش کردن رمزنگاری سرتاسری هم از همین‌جا (پیام‌های قبلی شکل خودشان را نگه می‌دارند) |
 | `leave_room` | `roomId` | خروج (روم حتی خالی شود باقی می‌ماند) |
 | `delete_room` | `roomId`, `ownerToken` | فقط مالک؛ حذف روم، پیام‌ها و اعضا |
 | `rename_room` | `roomId`, `ownerToken`, `newName` | فقط مالک؛ تغییر نام |
 | `kick_member` | `roomId`, `ownerToken`, `targetClientId` | فقط مالک؛ اخراج عضو (مالک قابل اخراج نیست) |
-| `message` | `roomId`, `id`, `iv`, `ciphertext`, `mac`, `timestamp` | پیام رمزشده |
+| `message` | `roomId`, `id`, `iv`, `ciphertext`, `mac`, `timestamp` — یا در روم بدون رمزنگاری: `text` | پیام؛ روم رمزنگاری‌شده فقط پاکت می‌پذیرد و روم بدون رمزنگاری فقط متن ساده |
 | `wrapped_key` | `roomId`, `toId`, `iv`, `ciphertext`, `mac` | کلید روم wrap‌شده برای `toId` |
 
 **سرور → کلاینت**
@@ -242,17 +267,19 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 | type | فیلدها |
 |------|--------|
 | `welcome` | `clientId` |
-| `rooms` | `rooms: [{id, name, memberCount, ownerId}]` (روم خالی هم با `memberCount: 0` دیده می‌شود) |
-| `room_created` | `room: {id, name, memberCount, ownerId}`, `ownerToken` (فقط برای سازنده) |
-| `room_joined` | `roomId`, `name`, `keyHolderId`, `isOwner`, `members: [{clientId, name, publicKey, isOwner}]`, `history` |
+| `rooms` | `rooms: [{id, name, memberCount, ownerId, hasPassword, encryptionEnabled}]` (روم خالی هم با `memberCount: 0` دیده می‌شود؛ رمز و hash هیچ‌وقت فرستاده نمی‌شوند) |
+| `room_created` | `room: {id, name, memberCount, ownerId, hasPassword, encryptionEnabled}`, `ownerToken` (فقط برای سازنده) |
+| `room_joined` | `roomId`, `name`, `keyHolderId`, `isOwner`, `hasPassword`, `encryptionEnabled`, `members: [{clientId, name, publicKey, isOwner}]`, `history` |
+| `room_password_changed` | `roomId`, `hasPassword` (اعضای حاضر بیرون نمی‌روند) |
+| `room_settings_updated` | `roomId`, `roomIcon`, `deletedMessageMode`, `encryptionEnabled` |
 | `member_joined` | `roomId`, `member`, `keyHolderId` |
 | `member_left` | `roomId`, `clientId` |
-| `message` | `roomId`, `id`, `senderId`, `senderName`, `timestamp`, `iv`, `ciphertext`, `mac` |
+| `message` | `roomId`, `id`, `senderId`, `senderName`, `timestamp` و یا `iv`,`ciphertext`,`mac` (روم رمزنگاری‌شده، `encrypted: true`) یا `text` (روم بدون رمزنگاری، `encrypted: false`) |
 | `wrapped_key` | `roomId`, `fromId`, `toId`, `iv`, `ciphertext`, `mac` |
 | `room_deleted` | `roomId` (وقتی مالک روم را حذف کند) |
 | `room_renamed` | `roomId`, `name` |
 | `member_kicked` | `roomId`, `clientId` (به خود عضو اخراج‌شده و بقیه اعضا) |
-| `error` | `message` |
+| `error` | `message`, `code`? — کدهای رمز: `ROOM_PASSWORD_REQUIRED`, `ROOM_PASSWORD_INVALID`, `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG` |
 
 محدودیت‌ها: نام کاربر ۳۲ کاراکتر، نام روم ۵۰ کاراکتر، ciphertext حداکثر ۴۰۹۶ کاراکتر base64، و ۱۰۰ پیام آخر هر روم در حافظه.
 
@@ -260,7 +287,7 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 
 # English summary
 
-**Local Chat** is a Flutter app (Windows and Android) that talks to a WebSocket host on the LAN. Messages are end-to-end encrypted: the server stores and relays only ciphertext, kept in RAM with a cap of 100 messages per room. Rooms are kept in RAM when they become empty; only the owner can delete a room (`delete_room`), rename it, or remove members. The owner token is given only to the creator and is kept in RAM by the app for the session.
+**Local Chat** is a Flutter app (Windows and Android) that talks to a WebSocket host on the LAN. Messages are end-to-end encrypted by default: the server stores and relays only ciphertext, kept in RAM with a cap of 100 messages per room. A room owner can turn that encryption off per room (a loud warning says the host can then read new messages, and messages encrypted before stay encrypted), and a room can carry a password that only gates joining — the host keeps a salted hash of it, never the password itself. Rooms are kept in RAM when they become empty; only the owner can delete a room (`delete_room`), rename it, or remove members. The owner token is given only to the creator and is kept in RAM by the app for the session.
 
 - **Server** (`server/`): Node.js + `ws`. Run `npm install && npm start`, `npm test` runs the protocol tests.
 - **Windows build**: the release folder contains `server/` with `node_modules` and a portable `node.exe`. The app starts the bundled server (hidden) when port 8080 is closed and it points to this machine. It shows the LAN address to share.

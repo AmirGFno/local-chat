@@ -359,7 +359,7 @@ test('welcome carries the protocol version', async () => {
   const ws = await connect();
   send(ws, { type: 'join', name: 'Ver', publicKey: publicKey() });
   const welcome = await next(ws, 'welcome');
-  assert.equal(welcome.protocol, 3);
+  assert.equal(welcome.protocol, 4);
   ws.close();
 });
 
@@ -1345,4 +1345,163 @@ test('typing is relayed to the other members only and is never stored', async ()
   const rooms = await next(b.ws, 'rooms');
   assert.equal(rooms.rooms.find((r) => r.id === roomId).messageCount, 0);
   [a, b].forEach((x) => x.ws.close());
+});
+
+// ------------------------------------------------- room password + encryption
+
+/** Creates a room with extra options and returns the room_created payload. */
+async function createRoomWith(creator, options = {}) {
+  send(creator.ws, { type: 'create_room', name: options.name || 'room', ...options });
+  return next(creator.ws, 'room_created');
+}
+
+test('a room password is checked on join and never sent back to anyone', async () => {
+  const owner = await joinAs('Owner');
+  const { room } = await createRoomWith(owner, { password: 'pass1234' });
+  assert.equal(room.hasPassword, true);
+  assert.equal(room.password, undefined);
+  assert.equal(room.passwordHash, undefined);
+  assert.equal(room.passwordSalt, undefined);
+
+  // The public room list only says that a password exists.
+  const guest = await joinAs('Guest');
+  send(guest.ws, { type: 'list_rooms' });
+  const list = await next(guest.ws, 'rooms');
+  const entry = list.rooms.find((r) => r.id === room.id);
+  assert.equal(entry.hasPassword, true);
+  assert.equal(JSON.stringify(entry).includes('pass1234'), false);
+  assert.equal('passwordHash' in entry, false);
+
+  // No password: refused, and nothing about the room leaks.
+  send(guest.ws, { type: 'join_room', roomId: room.id, publicKey: guest.publicKey });
+  const needed = await next(guest.ws, 'error');
+  assert.equal(needed.code, 'ROOM_PASSWORD_REQUIRED');
+
+  // Wrong password: refused with its own code.
+  send(guest.ws, { type: 'join_room', roomId: room.id, password: 'nope', publicKey: guest.publicKey });
+  const wrong = await next(guest.ws, 'error');
+  assert.equal(wrong.code, 'ROOM_PASSWORD_INVALID');
+
+  // Right password: in, and the room still only reports hasPassword.
+  send(guest.ws, { type: 'join_room', roomId: room.id, password: 'pass1234', publicKey: guest.publicKey });
+  const joined = await next(guest.ws, 'room_joined');
+  assert.equal(joined.hasPassword, true);
+  assert.equal(JSON.stringify(joined).includes('pass1234'), false);
+  guest.ws.close();
+  owner.ws.close();
+});
+
+test('create_room rejects passwords shorter than 4 and longer than 64', async () => {
+  const owner = await joinAs('Owner');
+  send(owner.ws, { type: 'create_room', name: 'short', password: 'abc' });
+  assert.equal((await next(owner.ws, 'error')).code, 'PASSWORD_TOO_SHORT');
+  send(owner.ws, { type: 'create_room', name: 'long', password: 'x'.repeat(65) });
+  assert.equal((await next(owner.ws, 'error')).code, 'PASSWORD_TOO_LONG');
+  owner.ws.close();
+});
+
+test('only the owner changes or clears the password, and members are not kicked', async () => {
+  const owner = await joinAs('Owner');
+  const { room, ownerToken } = await createRoomWith(owner, { password: 'first-pass' });
+  assert.ok(ownerToken);
+
+  const guest = await joinAs('Guest');
+  send(guest.ws, { type: 'join_room', roomId: room.id, password: 'first-pass', publicKey: guest.publicKey });
+  await next(guest.ws, 'room_joined');
+
+  // A member without the owner token cannot change the password.
+  send(guest.ws, { type: 'set_room_password', roomId: room.id, ownerToken: 'wrong-token', password: 'hijack1' });
+  assert.match((await next(guest.ws, 'error')).message, /owner/i);
+  send(guest.ws, { type: 'clear_room_password', roomId: room.id, ownerToken: 'wrong-token' });
+  assert.match((await next(guest.ws, 'error')).message, /owner/i);
+
+  // The owner can, too short is refused first.
+  send(owner.ws, { type: 'set_room_password', roomId: room.id, ownerToken, password: 'abc' });
+  assert.equal((await next(owner.ws, 'error')).code, 'PASSWORD_TOO_SHORT');
+
+  send(owner.ws, { type: 'set_room_password', roomId: room.id, ownerToken, password: 'second-pass' });
+  const changed = await next(owner.ws, 'room_password_changed');
+  assert.equal(changed.hasPassword, true);
+  // The member inside hears the change but keeps its place.
+  assert.equal((await next(guest.ws, 'room_password_changed')).hasPassword, true);
+  assert.equal(JSON.stringify(guest.ws.inbox.concat([changed])).includes('second-pass'), false);
+
+  // The old password no longer opens the room; the new one does.
+  const late = await joinAs('Late');
+  send(late.ws, { type: 'join_room', roomId: room.id, password: 'first-pass', publicKey: late.publicKey });
+  assert.equal((await next(late.ws, 'error')).code, 'ROOM_PASSWORD_INVALID');
+
+  // Clearing makes the room open again.
+  send(owner.ws, { type: 'clear_room_password', roomId: room.id, ownerToken });
+  assert.equal((await next(owner.ws, 'room_password_changed')).hasPassword, false);
+  send(late.ws, { type: 'join_room', roomId: room.id, publicKey: late.publicKey });
+  assert.equal((await next(late.ws, 'room_joined')).hasPassword, false);
+
+  // Leaving and coming back asks again once a password is set anew.
+  send(owner.ws, { type: 'set_room_password', roomId: room.id, ownerToken, password: 'third-pass' });
+  await next(owner.ws, 'room_password_changed');
+  send(late.ws, { type: 'leave_room', roomId: room.id });
+  await new Promise((r) => setTimeout(r, 100));
+  // Coming back needs the password again.
+  send(late.ws, { type: 'join_room', roomId: room.id, publicKey: late.publicKey });
+  assert.equal((await next(late.ws, 'error')).code, 'ROOM_PASSWORD_REQUIRED');
+
+  guest.ws.close();
+  late.ws.close();
+  owner.ws.close();
+});
+
+test('a room encrypts by default and takes only envelopes until encryption is turned off', async () => {
+  const owner = await joinAs('Owner');
+  const { room, ownerToken } = await createRoomWith(owner);
+  // Encryption is on unless the owner says otherwise.
+  assert.equal(room.encryptionEnabled, true);
+
+  send(owner.ws, { type: 'message', roomId: room.id, ...envelope() });
+  const echoed = await next(owner.ws, 'message');
+  assert.equal(echoed.encrypted, true);
+
+  // Plain text is refused while the room is encrypted.
+  send(owner.ws, { type: 'message', roomId: room.id, id: 'p1', text: 'hello', timestamp: Date.now() });
+  assert.match((await next(owner.ws, 'error')).message, /Plaintext|not accepted/i);
+
+  // The owner turns end-to-end encryption off.
+  send(owner.ws, { type: 'set_room_settings', roomId: room.id, ownerToken, encryptionEnabled: false });
+  const updated = await next(owner.ws, 'room_settings_updated');
+  assert.equal(updated.encryptionEnabled, false);
+
+  // Now plain text is the only accepted shape, and it is echoed as plain text.
+  send(owner.ws, { type: 'message', roomId: room.id, id: 'p2', text: 'hello', timestamp: Date.now() });
+  const plain = await next(owner.ws, 'message', (m) => m.id === 'p2');
+  assert.equal(plain.text, 'hello');
+  assert.equal(plain.encrypted, false);
+  assert.equal(plain.ciphertext, undefined);
+
+  send(owner.ws, { type: 'message', roomId: room.id, ...envelope() });
+  assert.match((await next(owner.ws, 'error')).message, /not encrypted|send text/i);
+
+  // Turning it back on restores the envelope-only rule; old plaintext stays as it was.
+  send(owner.ws, { type: 'set_room_settings', roomId: room.id, ownerToken, encryptionEnabled: true });
+  assert.equal((await next(owner.ws, 'room_settings_updated')).encryptionEnabled, true);
+  send(owner.ws, { type: 'join_room', roomId: room.id, publicKey: owner.publicKey });
+  const joined = await next(owner.ws, 'room_joined');
+  const history = joined.history;
+  assert.equal(history.some((m) => m.id === 'p2' && m.encrypted === false && m.text === 'hello'), true);
+  assert.equal(history.some((m) => m.encrypted === true && typeof m.ciphertext === 'string'), true);
+  owner.ws.close();
+});
+
+test('guests cannot touch the room password', async () => {
+  const owner = await joinAs('Owner');
+  const { room, ownerToken } = await createRoomWith(owner, { password: 'pass4321' });
+  // A browser connection is a guest (it sends an Origin header).
+  const guest = await connect(URL, { origin: 'http://localhost' });
+  send(guest, { type: 'join', name: 'Web', publicKey: publicKey() });
+  await next(guest, 'welcome');
+  send(guest, { type: 'join_room', roomId: room.id, password: 'pass4321', publicKey: publicKey() });
+  await next(guest, 'room_joined');
+  send(guest, { type: 'set_room_password', roomId: room.id, ownerToken, password: 'nope1' });
+  assert.match((await next(guest, 'error')).message, /Guests/);
+  guest.close();
+  owner.ws.close();
 });

@@ -339,7 +339,9 @@ const String kGuestPageHtml = r'''<!doctype html>
         joined: 'وارد شد', left: 'خارج شد', kicked: 'شما از اتاق حذف شدید', deleted: 'این اتاق حذف شد',
         cannotDecrypt: '[این پیام رمزگشایی نشد]', file: '[فایل — در برنامه باز کنید]', members: 'عضو',
         nameNeeded: 'نام را وارد کنید', roomNeeded: 'نام اتاق را وارد کنید', noKey: 'کلید اتاق هنوز نرسیده است',
-        typing: '{name} در حال نوشتن…', typingSomeone: 'کسی در حال نوشتن…'
+        typing: '{name} در حال نوشتن…', typingSomeone: 'کسی در حال نوشتن…',
+        passwordNeeded: 'این اتاق رمز دارد. رمز را وارد کنید:', wrongPassword: 'رمز اتاق اشتباه است',
+        locked: 'این اتاق رمز دارد', notEncrypted: 'بدون رمزنگاری سرتاسری', noPassword: 'رمز اتاق را وارد کنید'
       }
     : {
         title: 'Local chat — guest', name: 'Your name', enter: 'Enter', rooms: 'Rooms', refresh: 'Refresh',
@@ -349,7 +351,9 @@ const String kGuestPageHtml = r'''<!doctype html>
         joined: 'joined', left: 'left', kicked: 'You were removed from the room', deleted: 'This room was deleted',
         cannotDecrypt: '[could not decrypt this message]', file: '[file — open it in the app]', members: 'members',
         nameNeeded: 'Enter your name', roomNeeded: 'Enter a room name', noKey: 'The room key has not arrived yet',
-        typing: '{name} is typing…', typingSomeone: 'Someone is typing…'
+        typing: '{name} is typing…', typingSomeone: 'Someone is typing…',
+        passwordNeeded: 'This room has a password. Enter it:', wrongPassword: 'Wrong room password',
+        locked: 'Password protected', notEncrypted: 'No end-to-end encryption', noPassword: 'Enter the room password'
       };
 
   // ---------------------------------------------------------------- state
@@ -368,6 +372,10 @@ const String kGuestPageHtml = r'''<!doctype html>
   var items = [];           // { id, senderId, senderName, timestamp, text, state }
   var seen = new Set();
   var pendingRoomId = null; // join this room after reconnecting
+  var roomEncrypted = true; // room_joined says whether this room is end-to-end encrypted
+  var roomHasPassword = false;
+  // Kept for this page only, so a reconnect does not ask again. Never stored.
+  var roomPassword = '';
   var wantRooms = false;
 
   // ---------------------------------------------------------------- base64 / bytes
@@ -503,7 +511,10 @@ const String kGuestPageHtml = r'''<!doctype html>
     });
     list.scrollTop = list.scrollHeight;
     $('room-title').textContent = roomName;
-    $('room-sub').textContent = members.size + ' ' + T.members;
+    var sub = members.size + ' ' + T.members;
+    if (roomHasPassword) sub += ' · 🔒';
+    sub += roomEncrypted ? ' · 🔐' : ' · ⚠️ ' + T.notEncrypted;
+    $('room-sub').textContent = sub;
   }
 
   // ---------------------------------------------------------------- network
@@ -594,7 +605,29 @@ const String kGuestPageHtml = r'''<!doctype html>
         renderRoom();
         return;
       case 'error':
+        if (msg.code === 'ROOM_PASSWORD_REQUIRED' || msg.code === 'ROOM_PASSWORD_INVALID') {
+          // Wrong password: forget it, leave the room view, ask again on retry.
+          roomPassword = '';
+          roomId = null;
+          status(T.wrongPassword, true);
+          showRooms();
+          send({ type: 'list_rooms' });
+          return;
+        }
         status(String(msg.message || 'error'), true);
+        return;
+      case 'room_password_changed':
+        if (msg.roomId === roomId) {
+          roomHasPassword = msg.hasPassword === true;
+          renderRoom();
+        }
+        return;
+      case 'room_settings_updated':
+        if (msg.roomId === roomId && typeof msg.encryptionEnabled === 'boolean') {
+          roomEncrypted = msg.encryptionEnabled;
+          if (!roomEncrypted) setKeyState(T.notEncrypted);
+          renderRoom();
+        }
         return;
       default:
         return;
@@ -622,17 +655,28 @@ const String kGuestPageHtml = r'''<!doctype html>
       li.appendChild(avatar);
       var info = el('div', 'room-info grow');
       info.appendChild(el('div', 'room-name', r.name));
-      info.appendChild(el('div', 'room-meta', (r.memberCount || 0) + ' ' + T.members));
+      var meta = (r.memberCount || 0) + ' ' + T.members;
+      if (r.hasPassword) meta += ' · 🔒 ' + T.locked;
+      if (r.encryptionEnabled === false) meta += ' · ⚠️ ' + T.notEncrypted;
+      info.appendChild(el('div', 'room-meta', meta));
       li.appendChild(info);
       var btn = el('button', 'btn', T.join);
       btn.type = 'button';
-      btn.onclick = function () { enterRoom(r.id); };
+      btn.onclick = function () {
+        if (!r.hasPassword) { enterRoom(r.id, ''); return; }
+        // Nothing is sent before the password is entered.
+        var given = window.prompt(T.passwordNeeded, '');
+        if (given === null) return;
+        if (!given) { status(T.noPassword, true); return; }
+        roomPassword = given;
+        enterRoom(r.id, given);
+      };
       li.appendChild(btn);
       box.appendChild(li);
     });
   }
 
-  function enterRoom(id) {
+  function enterRoom(id, password) {
     roomId = id;
     items = [];
     seen = new Set();
@@ -643,7 +687,10 @@ const String kGuestPageHtml = r'''<!doctype html>
     setKeyState('');
     // Joining (or re-joining after a reconnect) sends our public key. The server
     // answers room_joined, and the room key comes from the key holder.
-    send({ type: 'join_room', roomId: id, publicKey: pubB64 });
+    var secret = password !== undefined ? password : roomPassword;
+    var payload = { type: 'join_room', roomId: id, publicKey: pubB64 };
+    if (secret) payload.password = secret;
+    send(payload);
   }
 
   function leftRoom(reason) {
@@ -668,6 +715,8 @@ const String kGuestPageHtml = r'''<!doctype html>
   function onRoomJoined(msg) {
     if (msg.roomId !== roomId) return;
     roomName = typeof msg.name === 'string' ? msg.name : '';
+    roomEncrypted = msg.encryptionEnabled !== false;
+    roomHasPassword = msg.hasPassword === true;
     members = new Map();
     (msg.members || []).forEach(function (m) { members.set(m.clientId, m); });
     keyHolderId = msg.keyHolderId || null;
@@ -676,7 +725,10 @@ const String kGuestPageHtml = r'''<!doctype html>
     items = [];
     seen = new Set();
     (msg.history || []).forEach(function (h) { addItem(h, false); });
-    if (keyHolderId === null) {
+    if (!roomEncrypted) {
+      // Plaintext room: no key at all, nothing to wait for.
+      setKeyState(T.notEncrypted);
+    } else if (keyHolderId === null) {
       // Nobody else holds the key: create one (the app does the same).
       if (!keysFor(roomId).length) addKey(roomId, C.randomBytes(32));
       setKeyState('');
@@ -761,8 +813,13 @@ const String kGuestPageHtml = r'''<!doctype html>
       id: h.id, senderId: h.senderId, senderName: senderName, timestamp: h.timestamp,
       iv: h.iv, ciphertext: h.ciphertext, mac: h.mac, kind: 'msg', state: 'pending', text: ''
     };
+    // Rooms without end-to-end encryption carry plain text.
+    if (typeof h.text === 'string' && h.encrypted === false) {
+      it.state = 'ok';
+      it.text = h.text;
+    }
     items.push(it);
-    if (live) decryptOne(it);
+    if (live && it.state === 'pending') decryptOne(it);
   }
 
   function decryptOne(it) {
@@ -814,12 +871,17 @@ const String kGuestPageHtml = r'''<!doctype html>
     var input = $('text');
     var text = input.value.trim();
     if (!text) return;
-    var keys = keysFor(roomId);
-    if (!keys.length) { setKeyState(T.noKey); return; }
     var id = hexId();
     var ts = Date.now();
-    var blob = encryptText(roomId, me, ts, keys[0], text);
-    var ok = send({ type: 'message', roomId: roomId, id: id, iv: blob.iv, ciphertext: blob.ciphertext, mac: blob.mac, timestamp: ts });
+    var ok;
+    if (!roomEncrypted) {
+      ok = send({ type: 'message', roomId: roomId, id: id, text: text, timestamp: ts });
+    } else {
+      var keys = keysFor(roomId);
+      if (!keys.length) { setKeyState(T.noKey); return; }
+      var blob = encryptText(roomId, me, ts, keys[0], text);
+      ok = send({ type: 'message', roomId: roomId, id: id, iv: blob.iv, ciphertext: blob.ciphertext, mac: blob.mac, timestamp: ts });
+    }
     if (!ok) { status(T.offline, true); return; }
     input.value = '';
     // Show our own message at once. The server echo with the same id is skipped.

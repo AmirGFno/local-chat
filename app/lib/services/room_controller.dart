@@ -168,7 +168,8 @@ class RoomController extends ChangeNotifier {
     required this.roomId,
     required this.saveFilesLocally,
     this.avatarId,
-  }) {
+    String? password,
+  }) : _password = password {
     _sub = ws.messages.listen(_onMessage);
     _init();
   }
@@ -195,6 +196,22 @@ class RoomController extends ChangeNotifier {
 
   /// Room logo id (see room_icons.dart). Only the owner changes it.
   String roomIcon = kDefaultRoomIcon;
+
+  /// True when this room has a password (the host keeps a salted hash only).
+  bool hasPassword = false;
+
+  /// End-to-end encryption for this room. On unless the owner turned it off;
+  /// when it is off new messages travel and are saved as plain text.
+  bool encryptionEnabled = true;
+
+  /// The password typed for this room, kept in memory for this session only
+  /// (a reconnect must not ask again). Never written to disk.
+  String? _password;
+
+  /// Set when the host refuses the join because a password is needed or wrong.
+  bool needsPassword = false;
+
+  String? passwordError;
 
   /// Ids of pinned messages in this room (synced by the server).
   final Set<String> pinned = {};
@@ -283,7 +300,11 @@ class RoomController extends ChangeNotifier {
 
   bool get hasKey => _keys.isNotEmpty;
 
-  bool get canSend => joined && !closed && keyState == KeyState.ready && hasKey;
+  /// Rooms without end-to-end encryption need no key, so they can send as soon
+  /// as the host accepts the join.
+  bool get canSend => joined &&
+      !closed &&
+      (encryptionEnabled ? keyState == KeyState.ready && hasKey : true);
 
   /// Member count including this device; never below one once joined.
   int get memberCount => members.isEmpty ? (joined ? 1 : 0) : members.length;
@@ -328,6 +349,7 @@ class RoomController extends ChangeNotifier {
       'roomId': roomId,
       'publicKey': crypto.publicKeyB64,
       'ownerToken': ?token,
+      'password': ?_password,
     });
     if (!sent) _failJoin(S.t('notConnected'));
     _changed();
@@ -337,6 +359,49 @@ class RoomController extends ChangeNotifier {
   void retryJoin() {
     if (closed) return;
     _sendJoin();
+  }
+
+  /// Tries the password the user typed. It is kept in memory for this session
+  /// only, so a reconnect does not ask again; leaving the room drops it.
+  void submitPassword(String password) {
+    _password = password;
+    needsPassword = false;
+    passwordError = null;
+    retryJoin();
+  }
+
+  /// Asks the host to set (or change) this room's password. Owner only.
+  bool setRoomPassword(String password) {
+    final token = ws.ownerTokens[roomId];
+    if (token == null) {
+      _emit(RoomEvent(S.t('passwordOnlyOwner')));
+      return false;
+    }
+    return ws.send({
+      'type': 'set_room_password',
+      'roomId': roomId,
+      'ownerToken': token,
+      'password': password,
+    });
+  }
+
+  /// Asks the host to remove this room's password. Owner only.
+  bool clearRoomPassword() {
+    final token = ws.ownerTokens[roomId];
+    if (token == null) return false;
+    return ws.send({'type': 'clear_room_password', 'roomId': roomId, 'ownerToken': token});
+  }
+
+  /// Turns end-to-end encryption for this room on or off. Owner only.
+  bool setEncryption(bool enabled) {
+    final token = ws.ownerTokens[roomId];
+    if (token == null) return false;
+    return ws.send({
+      'type': 'set_room_settings',
+      'roomId': roomId,
+      'ownerToken': token,
+      'encryptionEnabled': enabled,
+    });
   }
 
   void _failJoin(String reason) {
@@ -362,6 +427,19 @@ class RoomController extends ChangeNotifier {
     }
     if (type == 'error') {
       final text = msg['message']?.toString() ?? S.t('connectFailed');
+      final code = msg['code'];
+      final needsSecret = code == 'ROOM_PASSWORD_REQUIRED' || code == 'ROOM_PASSWORD_INVALID';
+      if (needsSecret && !joined) {
+        // Ask for the password instead of showing a plain failure.
+        _joinTimer?.cancel();
+        needsPassword = true;
+        passwordError = code == 'ROOM_PASSWORD_INVALID'
+            ? S.t('wrongRoomPassword')
+            : S.t('roomPasswordRequired');
+        _password = null;
+        _failJoin(S.t('roomPasswordRequired'));
+        return;
+      }
       if (joinState == JoinState.joining) {
         roomMissing = text == 'Room not found';
         _failJoin(text);
@@ -415,6 +493,12 @@ class RoomController extends ChangeNotifier {
       case 'room_settings_updated':
         deletedMessageMode = normalizeDeletedMode(msg['deletedMessageMode']);
         if (msg['roomIcon'] != null) roomIcon = normalizeRoomIcon(msg['roomIcon']);
+        if (msg['encryptionEnabled'] is bool) {
+          encryptionEnabled = msg['encryptionEnabled'] as bool;
+        }
+        _changed();
+      case 'room_password_changed':
+        hasPassword = msg['hasPassword'] == true;
         _changed();
       case 'member_kicked':
         _onKicked(msg);
@@ -469,6 +553,10 @@ class RoomController extends ChangeNotifier {
       if (roomName is String && roomName.isNotEmpty) name = roomName;
       store.rememberRoom(roomId, name).catchError((_) {});
       isOwner = msg['isOwner'] == true;
+      hasPassword = msg['hasPassword'] == true;
+      encryptionEnabled = msg['encryptionEnabled'] != false;
+      needsPassword = false;
+      passwordError = null;
       deletedMessageMode = normalizeDeletedMode(msg['deletedMessageMode']);
       roomIcon = normalizeRoomIcon(msg['roomIcon']);
       // Pinned ids and reactions synced by the host.
@@ -480,7 +568,11 @@ class RoomController extends ChangeNotifier {
       joinError = null;
 
       final keyHolderId = msg['keyHolderId'] as String?;
-      if (keyHolderId == null) {
+      if (!encryptionEnabled) {
+        // Plaintext room: no key exchange at all. An old key may still be saved
+        // for messages that were encrypted before the owner turned it off.
+        keyState = KeyState.ready;
+      } else if (keyHolderId == null) {
         // Nobody else holds the key. Use the saved one, or create a new one.
         await _createKey();
       } else if (!hasKey) {
@@ -1123,6 +1215,9 @@ class RoomController extends ChangeNotifier {
   }) async {
     if (bytes.length > kMaxFileBytes) return S.t('fileTooLarge');
     if (bytes.isEmpty) return S.t('fileEmpty');
+    // Files ride inside the encrypted envelope; a room without encryption has
+    // no envelope, so it stays text-only.
+    if (!encryptionEnabled) return S.t('roomEncryptionOnlyText');
     if (!canSend) return S.t('notConnected');
     final key = _primary;
     final me = selfId;
@@ -1464,9 +1559,14 @@ class RoomController extends ChangeNotifier {
     String? text,
     FileRef? file,
   }) async {
-    final key = _primary;
     final me = selfId;
-    if (!canSend || key == null || me == null) return;
+    if (!canSend || me == null) return;
+    if (!encryptionEnabled) {
+      await _sendPlain(body, replyTo: replyTo, text: text, me: me);
+      return;
+    }
+    final key = _primary;
+    if (key == null) return;
 
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final id = _newId();
@@ -1513,11 +1613,61 @@ class RoomController extends ChangeNotifier {
       'mac': blob.mac,
       'timestamp': timestamp,
     });
+    _trackSent(item, sent);
+  }
+
+  /// Sends one message of a room whose end-to-end encryption is off: plain text,
+  /// no envelope. Replies, forwards and files need the envelope, so they are
+  /// not available there (the UI says so).
+  Future<void> _sendPlain(
+    Map<String, dynamic> body, {
+    ReplyRef? replyTo,
+    String? text,
+    FileRef? file,
+    required String me,
+  }) async {
+    final plain = text ?? (body['text'] is String ? body['text'] as String : '');
+    if (plain.isEmpty || file != null) return;
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final id = _newId();
+    final item = ChatItem(
+      id: id,
+      senderId: me,
+      senderName: '',
+      timestamp: timestamp,
+      iv: '',
+      ciphertext: '',
+      mac: '',
+      senderCode: ws.userCode,
+      avatarId: avatarId,
+      colorIndex: colorIndex,
+      encrypted: false,
+    )
+      ..state = ItemState.ready
+      ..text = plain
+      ..sendStatus = SendStatus.sending;
+    messages.add(item);
+    _ids.add(id);
+    final sent = ws.send({
+      'type': 'message',
+      'roomId': roomId,
+      'id': id,
+      'avatarId': avatarId,
+      'colorIndex': colorIndex,
+      'text': plain,
+      'timestamp': timestamp,
+    });
+    _trackSent(item, sent);
+  }
+
+  /// Marks a fresh message as waiting for the host's echo, or queues it when the
+  /// connection is gone.
+  void _trackSent(ChatItem item, bool sent) {
     if (!sent) {
       // No host right now: the message waits here and leaves when it is back.
       _queue(item);
     } else {
-      _sendTimers[id] = Timer(kSendTimeout, () {
+      _sendTimers[item.id] = Timer(kSendTimeout, () {
         if (item.sendStatus == SendStatus.sending) {
           item.sendStatus = SendStatus.failed;
           _changed();
@@ -1555,9 +1705,12 @@ class RoomController extends ChangeNotifier {
         'id': item.id,
         'avatarId': item.avatarId,
         'colorIndex': item.colorIndex,
-        'iv': item.iv,
-        'ciphertext': item.ciphertext,
-        'mac': item.mac,
+        if (item.encrypted) ...{
+          'iv': item.iv,
+          'ciphertext': item.ciphertext,
+          'mac': item.mac,
+        } else
+          'text': item.text ?? '',
         'timestamp': item.timestamp,
       });
       if (!sent) return; // Still offline: the rest keep waiting.
@@ -1578,9 +1731,28 @@ class RoomController extends ChangeNotifier {
   /// Re-encrypts an existing message with fresh text and an IV. Returns true
   /// when the edit was sent (the host replaces the stored envelope).
   Future<bool> editMessage(ChatItem item, String text) async {
-    final key = _primary;
     final me = selfId;
-    if (!canSend || key == null || me == null) return false;
+    if (!canSend || me == null) return false;
+    if (!encryptionEnabled) {
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final sent = ws.send({
+        'type': 'edit_message',
+        'roomId': roomId,
+        'messageId': item.id,
+        'text': text,
+        'timestamp': timestamp,
+      });
+      if (!sent) return false;
+      item
+        ..text = text
+        ..timestamp = timestamp
+        ..edited = true;
+      _save([item]);
+      _changed();
+      return true;
+    }
+    final key = _primary;
+    if (key == null) return false;
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final envelope = jsonEncode({'v': 1, 'text': text});
     final blob = await crypto.encryptMessage(
@@ -1943,6 +2115,8 @@ class RoomController extends ChangeNotifier {
     }
     closed = true;
     _keys.clear();
+    // The password is not kept: coming back asks for it again.
+    _password = null;
   }
 
   /// Removes the room's keys and history from this device.

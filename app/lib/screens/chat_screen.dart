@@ -32,10 +32,16 @@ class ChatScreen extends StatefulWidget {
     required this.roomId,
     required this.roomName,
     this.focusMessageId,
+    this.password,
   });
 
   final String roomId;
   final String roomName;
+
+  /// Password of a protected room, when the user typed it before opening. It is
+  /// kept in memory for this screen only; the room asks again when it is null
+  /// and the host wants one.
+  final String? password;
 
   /// Message to scroll to once the room is open (from search or a notification).
   final String? focusMessageId;
@@ -74,6 +80,7 @@ class _ChatScreenState extends State<ChatScreen> {
       roomId: widget.roomId,
       saveFilesLocally: () => app.saveFilesLocally,
       avatarId: app.avatarId,
+      password: widget.password,
     );
     _room.onRead = (at) => app.markRoomRead(widget.roomId, at);
     _room.onMessageFromOther = _onForeignMessage;
@@ -169,6 +176,30 @@ class _ChatScreenState extends State<ChatScreen> {
       _restorePrompted = true;
       _askRestore();
     }
+    // The host wants a password (or the one we had was wrong).
+    if (_room.needsPassword && !_passwordPrompting) _askPassword();
+  }
+
+  bool _passwordPrompting = false;
+
+  /// Asks for the room password. Only the salted hash stays on the host; the
+  /// text lives in memory for this session. Cancelling leaves the room.
+  Future<void> _askPassword() async {
+    _passwordPrompting = true;
+    final password = await showPasswordDialog(
+      context,
+      title: S.t('roomPassword'),
+      hint: S.t('roomPasswordRequired'),
+      initialError: _room.passwordError,
+      confirmLabel: S.t('join'),
+    );
+    _passwordPrompting = false;
+    if (!mounted) return;
+    if (password == null) {
+      _pop();
+      return;
+    }
+    _room.submitPassword(password);
   }
 
   bool _restorePrompted = false;
@@ -358,6 +389,10 @@ class _ChatScreenState extends State<ChatScreen> {
         _pickLogo();
       case RoomMenuAction.deletedMode:
         _pickDeletedMode();
+      case RoomMenuAction.roomPassword:
+        _editRoomPassword();
+      case RoomMenuAction.encryption:
+        _editEncryption();
       case RoomMenuAction.deleteRoom:
         _confirmDelete();
       case RoomMenuAction.search:
@@ -373,6 +408,76 @@ class _ChatScreenState extends State<ChatScreen> {
       default:
         break;
     }
+  }
+
+  /// Owner only: set, change or remove the room password.
+  Future<void> _editRoomPassword() async {
+    if (!_room.canManage) return;
+    if (_room.hasPassword) {
+      final remove = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(S.t('clearRoomPassword')),
+          content: Text(S.t('clearRoomPasswordConfirm')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.t('cancel'))),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(S.t('clearRoomPassword')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(S.t('changeRoomPassword')),
+            ),
+          ],
+        ),
+      );
+      if (remove == null || !mounted) return;
+      if (remove) {
+        if (!_room.clearRoomPassword()) _snack(S.t('notConnected'));
+        return;
+      }
+    }
+    if (!mounted) return;
+    final password = await showPasswordDialog(
+      context,
+      title: S.t('changeRoomPassword'),
+      hint: S.t('roomPasswordHint'),
+      confirmLabel: S.t('save'),
+      minLength: 4,
+    );
+    if (password == null || !mounted) return;
+    if (!_room.setRoomPassword(password)) _snack(S.t('notConnected'));
+  }
+
+  /// Owner only: turn end-to-end encryption for this room on or off. Turning it
+  /// off is a deliberate, explained choice: the host can then read new messages.
+  Future<void> _editEncryption() async {
+    if (!_room.canManage) return;
+    if (_room.encryptionEnabled) {
+      final off = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(S.t('roomEncryption')),
+          content: Text(S.t('roomEncryptionWarning')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(S.t('cancel'))),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(S.t('roomEncryptionKeepOn')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(S.t('roomEncryptionTurnOff')),
+            ),
+          ],
+        ),
+      );
+      if (off != true || !mounted) return;
+      if (!_room.setEncryption(false)) _snack(S.t('notConnected'));
+      return;
+    }
+    if (!_room.setEncryption(true)) _snack(S.t('notConnected'));
   }
 
   /// Owner only: choose the room logo. The host checks the owner token.
@@ -754,11 +859,14 @@ class _ChatScreenState extends State<ChatScreen> {
         side: BorderSide(color: p.accent.withValues(alpha: p.dark ? 0.7 : 0.2)),
       ),
       items: [
-        _menuItem('reply', Icons.reply, S.t('reply'), p),
+        // Replies and forwards travel inside the envelope, so a room without
+        // end-to-end encryption does not offer them.
+        if (_room.encryptionEnabled) _menuItem('reply', Icons.reply, S.t('reply'), p),
         if (canCopy) _menuItem('copy', Icons.copy_rounded, S.t('copyText'), p),
         _menuItem('react', Icons.sentiment_satisfied_outlined, S.t('react'), p),
         if (canCopy) _menuItem('edit', Icons.edit_note, S.t('editMessage'), p),
-        if (canCopy) _menuItem('forward', Icons.forward_rounded, S.t('forward'), p),
+        if (canCopy && _room.encryptionEnabled)
+          _menuItem('forward', Icons.forward_rounded, S.t('forward'), p),
         _menuItem('pin', Icons.push_pin_outlined, S.t('pinMessage'), p),
         if (canPreview) _menuItem('preview', Icons.visibility_outlined, S.t('previewFile'), p),
         if (file != null) _menuItem('save', Icons.download_rounded, S.t('saveFile'), p),
@@ -1111,6 +1219,24 @@ class _ChatScreenState extends State<ChatScreen> {
     final me = app.ws.clientId;
     return Column(
       children: [
+            if (_room.joined && !_room.encryptionEnabled)
+              Container(
+                width: double.infinity,
+                color: p.danger.withValues(alpha: 0.12),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(
+                  children: [
+                    Icon(Icons.lock_open, size: 14, color: p.danger),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        S.t('roomEncryptionOffNotice'),
+                        style: TextStyle(fontSize: 11.5, color: p.danger),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             Expanded(
               child: _room.joinState == JoinState.failed
                   ? _JoinFailed(
@@ -1198,6 +1324,7 @@ class _ChatScreenState extends State<ChatScreen> {
               onSend: _send,
               onPickFile: _pickFile,
               canSend: _room.canSend,
+              canAttach: _room.encryptionEnabled,
               joined: _room.joined,
               palette: p,
               typingName: _room.typingName,
@@ -1227,16 +1354,20 @@ class _ChatScreenState extends State<ChatScreen> {
       };
 
 
-  Color _keyColor(Palette p) => switch (_room.keyState) {
-        KeyState.exchanging => p.accentSoft,
-        KeyState.ready => p.accent,
-        KeyState.failed => p.danger,
-      };
+  Color _keyColor(Palette p) {
+    if (_room.joined && !_room.encryptionEnabled) return p.danger;
+    return switch (_room.keyState) {
+      KeyState.exchanging => p.accentSoft,
+      KeyState.ready => p.accent,
+      KeyState.failed => p.danger,
+    };
+  }
 
   String _keyText() {
     if (!_room.joined) {
       return _room.joinState == JoinState.failed ? S.t('joinFailed') : S.t('joiningRoom');
     }
+    if (!_room.encryptionEnabled) return S.t('roomEncryptionOff');
     return switch (_room.keyState) {
       KeyState.exchanging => S.t('keyExchanging'),
       KeyState.ready => S.t('keyReady'),
@@ -1321,6 +1452,26 @@ class _ChatScreenState extends State<ChatScreen> {
                     child: Icon(Icons.workspace_premium_outlined, size: 16, color: p.accent),
                   ),
                 ],
+                // A password (access control) and encryption (secrecy) are two
+                // different things, so they get two different icons.
+                if (_room.hasPassword) ...[
+                  const SizedBox(width: 6),
+                  Tooltip(
+                    message: S.t('roomPasswordProtected'),
+                    child: Icon(Icons.key_outlined, size: 16, color: p.textMuted),
+                  ),
+                ],
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: _room.encryptionEnabled
+                      ? S.t('roomEncryptionOn')
+                      : S.t('roomEncryptionOff'),
+                  child: Icon(
+                    _room.encryptionEnabled ? Icons.lock_outline : Icons.lock_open,
+                    size: 16,
+                    color: _keyColor(p),
+                  ),
+                ),
               ],
               ),
             ),
@@ -1334,7 +1485,11 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
                 const SizedBox(width: 6),
-                Icon(Icons.lock_outline, size: 12, color: _keyColor(p)),
+                Icon(
+                  _room.encryptionEnabled ? Icons.lock_outline : Icons.lock_open,
+                  size: 12,
+                  color: _keyColor(p),
+                ),
                 const SizedBox(width: 8),
                 InkWell(
                   onTap: _showRoomSheet,
@@ -1436,6 +1591,7 @@ class _Composer extends StatelessWidget {
     required this.joined,
     required this.palette,
     required this.onCloseReply,
+    this.canAttach = true,
     this.typingName,
     this.onTyping,
     this.queuedCount = 0,
@@ -1450,6 +1606,8 @@ class _Composer extends StatelessWidget {
   final Future<void> Function() onPickFile;
   final bool canSend;
   final bool joined;
+  /// False in a room without end-to-end encryption: files need the envelope.
+  final bool canAttach;
   final Palette palette;
   final VoidCallback onCloseReply;
 
@@ -1560,8 +1718,8 @@ class _Composer extends StatelessWidget {
               Row(
                 children: [
                   IconButton(
-                    tooltip: S.t('attachFile'),
-                    onPressed: canSend && !busy ? onPickFile : null,
+                    tooltip: canAttach ? S.t('attachFile') : S.t('roomEncryptionOnlyText'),
+                    onPressed: canSend && canAttach && !busy ? onPickFile : null,
                     icon: const Icon(Icons.attach_file),
                   ),
                   Expanded(

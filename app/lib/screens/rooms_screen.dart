@@ -11,6 +11,7 @@ import '../models/room_list_diff.dart';
 import '../theme/palette.dart';
 import '../widgets/app_background.dart';
 import '../widgets/window_controls.dart';
+import 'chat_room_menus.dart';
 import 'chat_screen.dart';
 import 'config_screen.dart';
 import 'search_screen.dart';
@@ -168,17 +169,38 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _openRoom(String id, String name) async {
+  Future<void> _openRoom(String id, String name, {String? password}) async {
     if (!mounted) return;
     // Pause polling while the room is open; it restarts once we are back here.
     _stopTimer();
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => ChatScreen(roomId: id, roomName: name)),
+      MaterialPageRoute<void>(
+        builder: (_) => ChatScreen(roomId: id, roomName: name, password: password),
+      ),
     );
     if (!mounted) return;
     // Member counts may have changed while we were inside.
     _refresh();
     _startTimer();
+  }
+
+  /// Opens a room, asking for its password first when the host reports one.
+  /// Nothing is sent before the password is typed; a room without a password
+  /// opens straight away.
+  Future<void> _openRoomMaybeLocked(Map<String, dynamic> room) async {
+    final id = room['id'];
+    if (id is! String) return;
+    final name = room['name'] is String ? room['name'] as String : '';
+    String? password;
+    if (room['hasPassword'] == true) {
+      password = await showPasswordDialog(
+        context,
+        title: S.t('roomPassword'),
+        hint: S.t('roomPasswordHint'),
+      );
+      if (password == null || !mounted) return;
+    }
+    await _openRoom(id, name, password: password);
   }
 
   /// Actions from the list ⋮ menu: open, leave (this device only), delete (owner).
@@ -187,7 +209,7 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
     final token = _app.ws.ownerTokens[id];
     switch (action) {
       case 'open':
-        await _openRoom(id, room['name'] as String);
+        await _openRoomMaybeLocked(room);
       case 'leave':
         // Leaving only removes the room and its local copy from this device.
         await _app.store.deleteRoom(id);
@@ -232,15 +254,21 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _createRoom() async {
-    final name = await showDialog<String>(
+    final result = await showDialog<NewRoomRequest>(
       context: context,
       builder: (_) => const _NewRoomDialog(),
     );
-    final trimmed = name?.trim() ?? '';
+    if (result == null) return;
+    final trimmed = result.name.trim();
     if (trimmed.isEmpty) return;
     // The server answers with room_created (which also carries the owner
     // token, stored by WsService), and that opens the room.
-    _app.ws.send({'type': 'create_room', 'name': trimmed});
+    _app.ws.send({
+      'type': 'create_room',
+      'name': trimmed,
+      if (result.password.isNotEmpty) 'password': result.password,
+      'encryptionEnabled': result.encryptionEnabled,
+    });
   }
 
   @override
@@ -377,9 +405,36 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
                               color: p.text,
                             ),
                           ),
-                          subtitle: Text(
-                            room['local'] == true ? S.t('notOnServer') : S.t('members', {'n': '$count'}),
-                            style: TextStyle(color: p.textMuted, fontSize: 12.5),
+                          subtitle: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  room['local'] == true
+                                      ? S.t('notOnServer')
+                                      : S.t('members', {'n': '$count'}),
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: p.textMuted, fontSize: 12.5),
+                                ),
+                              ),
+                              // Password (who may join) and encryption (who can
+                              // read) get different icons on purpose.
+                              if (room['hasPassword'] == true) ...[
+                                const SizedBox(width: 6),
+                                _RoomFlag(
+                                  icon: Icons.key_outlined,
+                                  label: S.t('roomPasswordProtected'),
+                                  color: p.textMuted,
+                                ),
+                              ],
+                              if (room['encryptionEnabled'] == false) ...[
+                                const SizedBox(width: 6),
+                                _RoomFlag(
+                                  icon: Icons.lock_open,
+                                  label: S.t('roomEncryptionOff'),
+                                  color: p.danger,
+                                ),
+                              ],
+                            ],
                           ),
                           trailing: PopupMenuButton<String>(
                             tooltip: S.t('menuMore'),
@@ -392,7 +447,7 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
                                 PopupMenuItem(value: 'delete', child: Text(S.t('deleteRoom'))),
                             ],
                           ),
-                          onTap: () => _openRoom(id, room['name'] as String),
+                          onTap: () => _openRoomMaybeLocked(room),
                         ),
                       ),
                     );
@@ -409,8 +464,23 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
   }
 }
 
-/// Dialog that asks for a room name. It owns its controller so the controller
-/// is not disposed while the dialog is still animating out.
+/// What the create-room dialog asks for: a name, an optional password, and
+/// whether the new room is end-to-end encrypted (on unless turned off).
+class NewRoomRequest {
+  const NewRoomRequest({
+    required this.name,
+    this.password = '',
+    this.encryptionEnabled = true,
+  });
+
+  final String name;
+  final String password;
+  final bool encryptionEnabled;
+}
+
+/// Dialog that asks for a room name, an optional password and the encryption
+/// switch. It owns its controllers so they are not disposed while the dialog is
+/// still animating out.
 class _NewRoomDialog extends StatefulWidget {
   const _NewRoomDialog();
 
@@ -420,34 +490,120 @@ class _NewRoomDialog extends StatefulWidget {
 
 class _NewRoomDialogState extends State<_NewRoomDialog> {
   late final TextEditingController _controller = TextEditingController();
+  late final TextEditingController _password = TextEditingController();
+  bool _encryption = true;
+  bool _showPassword = false;
+  String? _error;
 
   @override
   void dispose() {
     _controller.dispose();
+    _password.dispose();
     super.dispose();
+  }
+
+  void _submit() {
+    final name = _controller.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = S.t('roomNameLabel'));
+      return;
+    }
+    final password = _password.text;
+    // The same rule as the host: four characters at least.
+    if (password.isNotEmpty && password.length < 4) {
+      setState(() => _error = S.t('roomPasswordTooShort'));
+      return;
+    }
+    Navigator.pop(
+      context,
+      NewRoomRequest(name: name, password: password, encryptionEnabled: _encryption),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = AppScope.of(context).palette;
     return AlertDialog(
       title: Text(S.t('createRoom')),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        maxLength: 50,
-        decoration: InputDecoration(labelText: S.t('roomNameLabel')),
-        onSubmitted: (v) => Navigator.pop(context, v),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              maxLength: 50,
+              decoration: InputDecoration(labelText: S.t('roomNameLabel')),
+              onSubmitted: (_) => _submit(),
+            ),
+            TextField(
+              controller: _password,
+              obscureText: !_showPassword,
+              enableSuggestions: false,
+              autocorrect: false,
+              maxLength: 64,
+              decoration: InputDecoration(
+                labelText: S.t('roomPasswordOptional'),
+                suffixIcon: IconButton(
+                  icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                  onPressed: () => setState(() => _showPassword = !_showPassword),
+                ),
+              ),
+            ),
+            Text(
+              S.t('roomPasswordHint'),
+              style: TextStyle(fontSize: 11.5, color: p.textMuted),
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _encryption,
+              onChanged: (v) => setState(() => _encryption = v),
+              title: Text(S.t('roomEncryption'), style: const TextStyle(fontSize: 14)),
+              subtitle: Text(
+                _encryption ? S.t('roomEncryptionOn') : S.t('roomEncryptionOff'),
+                style: TextStyle(fontSize: 11.5, color: _encryption ? p.textMuted : p.danger),
+              ),
+            ),
+            if (!_encryption)
+              Text(
+                S.t('roomEncryptionWarning'),
+                style: TextStyle(fontSize: 11.5, color: p.danger),
+              ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(_error!, style: TextStyle(fontSize: 12, color: p.danger)),
+              ),
+          ],
+        ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(S.t('cancel')),
         ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, _controller.text),
-          child: Text(S.t('create')),
-        ),
+        FilledButton(onPressed: _submit, child: Text(S.t('create'))),
       ],
+    );
+  }
+}
+
+/// A small icon with a tooltip, used for the password and encryption flags in
+/// the room list.
+class _RoomFlag extends StatelessWidget {
+  const _RoomFlag({required this.icon, required this.label, required this.color});
+
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      child: Icon(icon, size: 14, color: color),
     );
   }
 }

@@ -1,19 +1,22 @@
 // Local chat host written in Dart: the same WebSocket protocol as
-// server/index.js (protocol version 3), so Android phones can host a room
+// server/index.js (protocol version 4), so Android phones can host a room
 // without Node.js. Pure Dart (dart:io only), so it can run in tests too.
 //
 // Rooms and messages live ONLY in memory. The only thing written to disk is
 // the list of deleted-room tombstones (when a file path is given).
 // The server never sees plaintext: it stores and relays encrypted envelopes.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart';
+
 import 'guest_page.dart';
 
-const int kServerProtocolVersion = 3;
+const int kServerProtocolVersion = 4;
 
 const int _maxMessagesPerRoom = 100;
 const int _maxNameLength = 32;
@@ -26,6 +29,16 @@ const int _maxHistoryChunkChars = _maxCipherLength + 1024 * 1024;
 // A file record in history may carry its saved blob (base64 of sealed chunks).
 const int _maxFileBlobChars = 19000000;
 const int _maxWrappedKeyLength = 256;
+// Room passwords (access control, independent of end-to-end encryption): only a
+// salted PBKDF2 hash is kept, never the password. PBKDF2 is the secure KDF the
+// pure-Dart host can run on every device (the Node host uses scrypt).
+const int _minRoomPassword = 4;
+const int _maxRoomPassword = 64;
+const int _passwordSaltBytes = 16;
+const int _passwordHashBytes = 32;
+const int _passwordIterations = 120000;
+// A message in a room without end-to-end encryption is plain text.
+const int _maxPlaintextLength = 20000;
 const int _maxTombstones = 5000;
 const int _maxFileBytes = 10 * 1024 * 1024;
 const int _fileChunkMin = 256 * 1024;
@@ -145,6 +158,8 @@ const Set<String> _guestBlockedTypes = {
   'rename_room',
   'kick_member',
   'delete_message',
+  'set_room_password',
+  'clear_room_password',
 };
 
 /// Headers for the guest page (same as server/index.js).
@@ -194,6 +209,11 @@ class _Room {
   final Map<String, _Transfer> transfers = {};
   String deletedMessageMode = 'placeholder';
   String roomIcon = 'chat';
+  /// End-to-end encryption for this room (on unless the owner turned it off).
+  bool encryptionEnabled = true;
+  /// Salted password hash; both null when the room has no password.
+  List<int>? passwordSalt;
+  List<int>? passwordHash;
   final List<String> pinned = [];
   final Map<String, List<Map<String, dynamic>>> reactions = {};
 }
@@ -305,7 +325,11 @@ class ChatServer {
       return _sendError(client, 'Invalid message');
     }
     if (parsed is! Map<String, dynamic>) return _sendError(client, 'Invalid message');
-    _dispatch(client, parsed);
+    // The dispatch is async (password hashing); a failure must not take the
+    // host down with it.
+    unawaited(_dispatch(client, parsed).catchError((Object error) {
+      _sendError(client, 'Invalid message');
+    }));
   }
 
   void _send(_Client client, Map<String, dynamic> payload) {
@@ -316,8 +340,8 @@ class ChatServer {
     }
   }
 
-  void _sendError(_Client client, String message) {
-    _send(client, {'type': 'error', 'message': message});
+  void _sendError(_Client client, String message, {String? code}) {
+    _send(client, {'type': 'error', 'message': message, if (code != null) 'code': code});
   }
 
   void _broadcastAll(Map<String, dynamic> payload) {
@@ -336,7 +360,7 @@ class ChatServer {
 
   // ------------------------------------------------------------ dispatch
 
-  void _dispatch(_Client client, Map<String, dynamic> data) {
+  Future<void> _dispatch(_Client client, Map<String, dynamic> data) async {
     final type = data['type'];
     final clientId = client.id;
 
@@ -379,10 +403,10 @@ class ChatServer {
         });
 
       case 'create_room':
-        return _createRoom(client, data);
+        return await _createRoom(client, data);
 
       case 'join_room':
-        return _joinRoom(client, data);
+        return await _joinRoom(client, data);
 
       case 'delete_room': {
         // Owner only. Removes the room, its messages and its members.
@@ -412,7 +436,14 @@ class ChatServer {
         }
         final hasMode = data.containsKey('deletedMessageMode');
         final hasIcon = data.containsKey('roomIcon');
-        if (!hasMode && !hasIcon) return _sendError(client, 'Nothing to change');
+        final hasEncryption = data.containsKey('encryptionEnabled');
+        if (!hasMode && !hasIcon && !hasEncryption) {
+          return _sendError(client, 'Nothing to change');
+        }
+        final encryption = data['encryptionEnabled'];
+        if (hasEncryption && encryption is! bool) {
+          return _sendError(client, 'Invalid encryption setting');
+        }
         final mode = data['deletedMessageMode'];
         if (hasMode && (mode is! String || !_deletedMessageModes.contains(mode))) {
           return _sendError(client, 'Invalid deleted message mode');
@@ -423,11 +454,56 @@ class ChatServer {
         }
         if (mode is String) room.deletedMessageMode = mode;
         if (icon is String) room.roomIcon = icon;
+        if (encryption is bool) {
+          // Stored messages keep their own shape; the flag decides how new ones
+          // travel, and turning it back on does not re-encrypt history.
+          room.encryptionEnabled = encryption;
+        }
         return _broadcastToRoom(room, {
           'type': 'room_settings_updated',
           'roomId': room.id,
           'deletedMessageMode': room.deletedMessageMode,
           'roomIcon': room.roomIcon,
+          'encryptionEnabled': room.encryptionEnabled,
+        });
+      }
+
+      case 'set_room_password': {
+        // Owner only. Members already inside stay; only the next join needs the
+        // new password.
+        final room = _rooms[data['roomId']];
+        if (room == null) return _sendError(client, 'Room not found');
+        if (!_isOwnerToken(room, data['ownerToken'])) {
+          return _sendError(client, 'Only the room owner can do this');
+        }
+        final password = data['password'];
+        if (password is! String || password.length < _minRoomPassword) {
+          return _sendError(client, 'The password is too short', code: 'PASSWORD_TOO_SHORT');
+        }
+        if (password.length > _maxRoomPassword) {
+          return _sendError(client, 'The password is too long', code: 'PASSWORD_TOO_LONG');
+        }
+        await _setRoomPassword(room, password);
+        return _broadcastToRoom(room, {
+          'type': 'room_password_changed',
+          'roomId': room.id,
+          'hasPassword': true,
+        });
+      }
+
+      case 'clear_room_password': {
+        // Owner only. The room becomes open to join again.
+        final room = _rooms[data['roomId']];
+        if (room == null) return _sendError(client, 'Room not found');
+        if (!_isOwnerToken(room, data['ownerToken'])) {
+          return _sendError(client, 'Only the room owner can do this');
+        }
+        room.passwordHash = null;
+        room.passwordSalt = null;
+        return _broadcastToRoom(room, {
+          'type': 'room_password_changed',
+          'roomId': room.id,
+          'hasPassword': false,
         });
       }
 
@@ -544,15 +620,32 @@ class ChatServer {
         }
         final timestamp = _asInt(data['timestamp']);
         if (timestamp == null || timestamp <= 0) return _sendError(client, 'Invalid timestamp');
-        if (!_isBase64OfLength(data['iv'], _aesIvBytes) ||
-            !_isBase64OfLength(data['mac'], _aesMacBytes) ||
-            !_isBase64Bounded(data['ciphertext'], _maxCipherLength)) {
-          return _sendError(client, 'Invalid encrypted message');
-        }
         final edited = Map<String, dynamic>.from(room.messages[index]);
-        edited['iv'] = data['iv'];
-        edited['ciphertext'] = data['ciphertext'];
-        edited['mac'] = data['mac'];
+        // Same rule as a new message: the room's own shape decides.
+        if (!room.encryptionEnabled) {
+          final text = data['text'];
+          if (text is! String || text.isEmpty || text.length > _maxPlaintextLength) {
+            return _sendError(client, 'Invalid message text');
+          }
+          edited
+            ..remove('iv')
+            ..remove('ciphertext')
+            ..remove('mac')
+            ..['text'] = text
+            ..['encrypted'] = false;
+        } else {
+          if (!_isBase64OfLength(data['iv'], _aesIvBytes) ||
+              !_isBase64OfLength(data['mac'], _aesMacBytes) ||
+              !_isBase64Bounded(data['ciphertext'], _maxCipherLength)) {
+            return _sendError(client, 'Invalid encrypted message');
+          }
+          edited
+            ..remove('text')
+            ..['iv'] = data['iv']
+            ..['ciphertext'] = data['ciphertext']
+            ..['mac'] = data['mac']
+            ..['encrypted'] = true;
+        }
         edited['timestamp'] = timestamp;
         room.messages[index] = edited;
         return _broadcastToRoom(room, {
@@ -695,7 +788,7 @@ class ChatServer {
     }
   }
 
-  void _createRoom(_Client client, Map<String, dynamic> data) {
+  Future<void> _createRoom(_Client client, Map<String, dynamic> data) async {
     final name = _cleanName(data['name'], _maxRoomNameLength);
     if (name.isEmpty) return _sendError(client, 'Room name is required');
     // Restoring a room this device still has locally: same id, new owner.
@@ -710,6 +803,24 @@ class ChatServer {
       if (_deletedRoomIds.contains(restore)) return _sendError(client, 'Room was deleted');
       roomId = restore;
     }
+    // Optional password: an access check only, independent of encryption.
+    final rawPassword = data['password'];
+    if (rawPassword != null && rawPassword is! String) {
+      return _sendError(client, 'Invalid password');
+    }
+    final password = rawPassword is String && rawPassword.isNotEmpty ? rawPassword : null;
+    if (password != null && password.length < _minRoomPassword) {
+      return _sendError(client, 'The password is too short', code: 'PASSWORD_TOO_SHORT');
+    }
+    if (password != null && password.length > _maxRoomPassword) {
+      return _sendError(client, 'The password is too long', code: 'PASSWORD_TOO_LONG');
+    }
+    // End-to-end encryption is on by default; turning it off means this host can
+    // read the messages, which the clients say out loud.
+    final encryption = data['encryptionEnabled'];
+    if (encryption != null && encryption is! bool) {
+      return _sendError(client, 'Invalid encryption setting');
+    }
     // Joining the new room leaves any previous one.
     _leaveCurrentRoom(client.id);
     final room = _Room(
@@ -717,7 +828,10 @@ class ChatServer {
       name: name,
       ownerToken: _randomToken(24),
       ownerId: client.id,
-    );
+    )..encryptionEnabled = encryption is bool ? encryption : true;
+    if (password != null) {
+      await _setRoomPassword(room, password);
+    }
     _rooms[room.id] = room;
     room.members[client.id] = _Member(
       client.id, client.name!, client.publicKey!,
@@ -732,11 +846,23 @@ class ChatServer {
     });
   }
 
-  void _joinRoom(_Client client, Map<String, dynamic> data) {
+  Future<void> _joinRoom(_Client client, Map<String, dynamic> data) async {
     final room = _rooms[data['roomId']];
     if (room == null) return _sendError(client, 'Room not found');
     if (!_isBase64OfLength(data['publicKey'], _x25519Bytes)) {
       return _sendError(client, 'Invalid public key');
+    }
+    // A password-protected room answers nothing (no members, no history, no key
+    // exchange) until the password is right. Members already inside keep their
+    // access, so changing the password never kicks them out.
+    if (room.passwordHash != null && client.roomId != room.id) {
+      final given = data['password'];
+      if (given is! String || given.isEmpty) {
+        return _sendError(client, 'This room needs a password', code: 'ROOM_PASSWORD_REQUIRED');
+      }
+      if (!await _passwordMatches(room, given)) {
+        return _sendError(client, 'Wrong room password', code: 'ROOM_PASSWORD_INVALID');
+      }
     }
     // Presenting the owner token (e.g. after a reconnect) restores ownership.
     _claimOwnership(room, client.id, data['ownerToken']);
@@ -778,19 +904,30 @@ class ChatServer {
 
   void _message(_Client client, Map<String, dynamic> data) {
     if (client.roomId != data['roomId']) return _sendError(client, 'You are not in this room');
-    // Plaintext is never accepted.
-    if (data.containsKey('text')) return _sendError(client, 'Plaintext messages are not accepted');
     final id = data['id'];
     if (id is! String || id.isEmpty || id.length > 64) return _sendError(client, 'Invalid message id');
     final timestamp = _asInt(data['timestamp']);
     if (timestamp == null || timestamp <= 0) return _sendError(client, 'Invalid timestamp');
-    if (!_isBase64OfLength(data['iv'], _aesIvBytes) ||
-        !_isBase64OfLength(data['mac'], _aesMacBytes) ||
-        !_isBase64Bounded(data['ciphertext'], _maxCipherLength)) {
-      return _sendError(client, 'Invalid encrypted message');
-    }
     final room = _rooms[client.roomId];
     if (room == null) return _sendError(client, 'Room not found');
+
+    // The room decides: encrypted rooms take only envelopes, rooms with
+    // end-to-end encryption turned off take plain text.
+    final plain = data.containsKey('text');
+    if (!room.encryptionEnabled) {
+      if (!plain) return _sendError(client, 'This room is not encrypted: send text');
+      final text = data['text'];
+      if (text is! String || text.isEmpty || text.length > _maxPlaintextLength) {
+        return _sendError(client, 'Invalid message text');
+      }
+    } else {
+      if (plain) return _sendError(client, 'Plaintext messages are not accepted');
+      if (!_isBase64OfLength(data['iv'], _aesIvBytes) ||
+          !_isBase64OfLength(data['mac'], _aesMacBytes) ||
+          !_isBase64Bounded(data['ciphertext'], _maxCipherLength)) {
+        return _sendError(client, 'Invalid encrypted message');
+      }
+    }
 
     final message = <String, dynamic>{
       'id': id,
@@ -804,9 +941,16 @@ class ChatServer {
       // receivedAt is the server clock: clients order and display by it, so
       // devices with different clocks still see one order.
       'receivedAt': DateTime.now().millisecondsSinceEpoch,
-      'iv': data['iv'],
-      'ciphertext': data['ciphertext'],
-      'mac': data['mac'],
+      // One shape per message: either an envelope or plain text.
+      if (plain) ...{
+        'text': data['text'],
+        'encrypted': false,
+      } else ...{
+        'iv': data['iv'],
+        'ciphertext': data['ciphertext'],
+        'mac': data['mac'],
+        'encrypted': true,
+      },
     };
     _storeMessage(room, message);
     _broadcastToRoom(room, {'type': 'message', ...message});
@@ -818,9 +962,9 @@ class ChatServer {
     if (room.messages.length > _maxMessagesPerRoom) {
       room.messages.removeRange(0, room.messages.length - _maxMessagesPerRoom);
     }
-    var total = room.messages.fold<int>(0, (n, m) => n + (m['ciphertext'] as String).length);
+    var total = room.messages.fold<int>(0, (n, m) => n + _messageSize(m));
     while (room.messages.length > 1 && total > roomCipherBudget) {
-      total -= (room.messages.removeAt(0)['ciphertext'] as String).length;
+      total -= _messageSize(room.messages.removeAt(0));
     }
   }
 
@@ -1074,6 +1218,10 @@ class ChatServer {
       // with the last message they read to show an unread badge.
       'lastActivity': lastActivity,
       'messageCount': room.messages.length,
+      // Access control only: the hash and salt never leave the host.
+      'hasPassword': room.passwordHash != null,
+      // End-to-end encryption on/off for this room.
+      'encryptionEnabled': room.encryptionEnabled,
     };
   }
 
@@ -1099,6 +1247,8 @@ class ChatServer {
         'deletedMessageIds': room.deletedMessageIds.toList(),
         'deletedMessageMode': room.deletedMessageMode,
         'roomIcon': room.roomIcon,
+        'hasPassword': room.passwordHash != null,
+        'encryptionEnabled': room.encryptionEnabled,
         'pinned': room.pinned.toList(),
         'reactions': Map<String, List<Map<String, dynamic>>>.from(room.reactions),
       };
@@ -1194,6 +1344,50 @@ class ChatServer {
     final h = _hex(Uint8List.fromList(b), 0, 16);
     return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-'
         '${h.substring(16, 20)}-${h.substring(20, 32)}';
+  }
+
+  /// Bytes-ish size of one stored message, for the per-room memory budget.
+  static int _messageSize(Map<String, dynamic> message) {
+    final cipher = message['ciphertext'];
+    if (cipher is String) return cipher.length;
+    final text = message['text'];
+    if (text is String) return text.length;
+    return 0;
+  }
+
+  /// Stores a salted PBKDF2 hash of [password]; the password itself is dropped.
+  Future<void> _setRoomPassword(_Room room, String password) async {
+    final random = Random.secure();
+    final salt = List<int>.generate(_passwordSaltBytes, (_) => random.nextInt(256));
+    room.passwordSalt = salt;
+    room.passwordHash = await _derivePassword(password, salt);
+  }
+
+  /// True when [password] matches the room's stored hash (constant time).
+  Future<bool> _passwordMatches(_Room room, String password) async {
+    final salt = room.passwordSalt;
+    final expected = room.passwordHash;
+    if (salt == null || expected == null) return true;
+    final given = await _derivePassword(password, salt);
+    if (given.length != expected.length) return false;
+    var diff = 0;
+    for (var i = 0; i < given.length; i++) {
+      diff |= given[i] ^ expected[i];
+    }
+    return diff == 0;
+  }
+
+  static Future<List<int>> _derivePassword(String password, List<int> salt) async {
+    final pbkdf2 = Pbkdf2(
+      macAlgorithm: Hmac.sha256(),
+      iterations: _passwordIterations,
+      bits: _passwordHashBytes * 8,
+    );
+    final key = await pbkdf2.deriveKey(
+      secretKey: SecretKey(utf8.encode(password)),
+      nonce: salt,
+    );
+    return key.extractBytes();
   }
 
   String _randomToken(int bytes) {
