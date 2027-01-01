@@ -1,4 +1,4 @@
-import 'dart:math' as Math;
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -323,9 +323,9 @@ class _AvatarShapePainter extends CustomPainter {
   void _hexagon(Canvas c, double cx, double cy, double r, Paint p) {
     final path = Path();
     for (var i = 0; i < 6; i++) {
-      final ang = i * Math.pi / 3 - Math.pi / 2;
-      final x = cx + r * 0.6 * Math.cos(ang);
-      final y = cy + r * 0.6 * Math.sin(ang);
+      final ang = i * math.pi / 3 - math.pi / 2;
+      final x = cx + r * 0.6 * math.cos(ang);
+      final y = cy + r * 0.6 * math.sin(ang);
       if (i == 0) path.moveTo(x, y);
       else path.lineTo(x, y);
     }
@@ -336,10 +336,10 @@ class _AvatarShapePainter extends CustomPainter {
   void _star(Canvas c, double cx, double cy, double r, Paint p) {
     final path = Path();
     for (var i = 0; i < 10; i++) {
-      final ang = i * Math.pi / 5 - Math.pi / 2;
+      final ang = i * math.pi / 5 - math.pi / 2;
       final rr = i % 2 == 0 ? r * 0.7 : r * 0.35;
-      final x = cx + rr * Math.cos(ang);
-      final y = cy + rr * Math.sin(ang);
+      final x = cx + rr * math.cos(ang);
+      final y = cy + rr * math.sin(ang);
       if (i == 0) path.moveTo(x, y);
       else path.lineTo(x, y);
     }
@@ -354,7 +354,7 @@ class _AvatarShapePainter extends CustomPainter {
 
   void _arc(Canvas c, double cx, double cy, double r, Paint p) {
     c.drawArc(Rect.fromCenter(center: Offset(cx, cy), width: r * 1.4, height: r * 1.4),
-        -Math.pi / 2, Math.pi * 1.5, false, p);
+        -math.pi / 2, math.pi * 1.5, false, p);
   }
 
   void _twoCircles(Canvas c, double cx, double cy, double r, Paint p) {
@@ -367,7 +367,7 @@ class _AvatarShapePainter extends CustomPainter {
     for (var i = 0; i <= 20; i++) {
       final t = i / 20;
       final x = cx - r * 0.7 + t * r * 1.4;
-      final y = cy + Math.sin(t * Math.PI * 2) * r * 0.3;
+      final y = cy + math.sin(t * math.pi * 2) * r * 0.3;
       path.lineTo(x, y);
     }
     c.drawPath(path, p);
@@ -406,8 +406,8 @@ class _AvatarShapePainter extends CustomPainter {
   void _heart(Canvas c, double cx, double cy, double r, Paint p) {
     final path = Path();
     path.moveTo(cx, cy + r * 0.5);
-    path.bezierTo(cx - r * 0.8, cy - r * 0.1, cx - r * 0.4, cy - r * 0.6, cx, cy - r * 0.2);
-    path.bezierTo(cx + r * 0.4, cy - r * 0.6, cx + r * 0.8, cy - r * 0.1, cx, cy + r * 0.5);
+    path.cubicTo(cx - r * 0.8, cy - r * 0.1, cx - r * 0.4, cy - r * 0.6, cx, cy - r * 0.2);
+    path.cubicTo(cx + r * 0.4, cy - r * 0.6, cx + r * 0.8, cy - r * 0.1, cx, cy + r * 0.5);
     c.drawPath(path, p);
   }
 
@@ -436,19 +436,19 @@ class _AvatarShapePainter extends CustomPainter {
   void _moon(Canvas c, double cx, double cy, double r, Paint p) {
     final path = Path();
     path.addArc(Rect.fromCenter(center: Offset(cx, cy), width: r * 1.4, height: r * 1.4),
-        -Math.pi / 2, Math.PI * 1.5, false);
+        -math.pi / 2, math.pi * 1.5, false);
     path.addArc(Rect.fromCenter(center: Offset(cx + r * 0.35, cy), width: r * 1.1, height: r * 1.4),
-        -Math.pi / 2, Math.PI * 1.5, true);
+        -math.pi / 2, math.pi * 1.5, true);
     c.drawPath(path, p);
   }
 
   void _sun(Canvas c, double cx, double cy, double r, Paint p) {
     c.drawCircle(Offset(cx, cy), r * 0.3, p);
     for (var i = 0; i < 8; i++) {
-      final ang = i * Math.PI / 4;
+      final ang = i * math.pi / 4;
       c.drawLine(
-        Offset(cx + Math.cos(ang) * r * 0.45, cy + Math.sin(ang) * r * 0.45),
-        Offset(cx + Math.cos(ang) * r * 0.65, cy + Math.sin(ang) * r * 0.65),
+        Offset(cx + math.cos(ang) * r * 0.45, cy + math.sin(ang) * r * 0.45),
+        Offset(cx + math.cos(ang) * r * 0.65, cy + math.sin(ang) * r * 0.65),
         p,
       );
     }
@@ -521,9 +521,9 @@ class _AvatarShapePainter extends CustomPainter {
   void _spiral(Canvas c, double cx, double cy, double r, Paint p) {
     final path = Path()..moveTo(cx, cy);
     for (var i = 0; i < 100; i++) {
-      final t = i / 100 * Math.PI * 3;
+      final t = i / 100 * math.pi * 3;
       final rr = r * 0.6 * (i / 100);
-      path.lineTo(cx + Math.cos(t) * rr, cy + Math.sin(t) * rr);
+      path.lineTo(cx + math.cos(t) * rr, cy + math.sin(t) * rr);
     }
     c.drawPath(path, p);
   }

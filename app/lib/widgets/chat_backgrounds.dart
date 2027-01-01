@@ -226,9 +226,7 @@ class _ChatBackgroundPainter extends CustomPainter {
     if (deg == 0) return color;
     final hsv = HSVColor.fromColor(color);
     final h = (hsv.hue + deg) % 360;
-    return HSVColor.fromColor(color)
-        .withHsv(h, hsv.saturation, hsv.value)
-        .toColor();
+    return hsv.withHue(h).toColor();
   }
 
   // Matrix rain: each column has a bright head and a short dim tail.
