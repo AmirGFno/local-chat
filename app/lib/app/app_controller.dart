@@ -5,6 +5,7 @@ import 'dart:io';
 
 import '../i18n/strings.dart';
 import '../services/crypto_service.dart';
+import '../services/host_address.dart';
 import '../services/local_host.dart';
 import '../services/local_store.dart';
 import '../services/outbox_store.dart';
@@ -12,6 +13,7 @@ import '../services/notifications.dart';
 import '../services/unread_tracker.dart';
 import '../services/settings_store.dart';
 import '../services/ws_service.dart';
+import '../theme/identity.dart';
 import '../theme/palette.dart';
 
 /// Where the app is in its lifecycle.
@@ -95,6 +97,10 @@ class AppController extends ChangeNotifier {
   /// Windows only: this machine's address for other devices, e.g. ws://192.168.1.50:8080.
   String? localAddress;
 
+  /// This device's current LAN IP, read from the network interfaces. Used to
+  /// warn when a saved address still points at an old IP.
+  String? lanIp;
+
   /// The same host as a web page for guests: http://192.168.1.50:8080 (null when not hosting).
   String? localWebAddress;
 
@@ -146,7 +152,7 @@ class AppController extends ChangeNotifier {
       case 'glass':
         return 'aurora';
       case 'telegram':
-        return 'tg_blue';
+        return 'tg_sky';
       default:
         return 'dots';
     }
@@ -203,6 +209,7 @@ class AppController extends ChangeNotifier {
       await startHost();
     }
     await refreshHostStatus();
+    await refreshLanIp();
     if (hostPort != null) _watchHostAddress();
 
     if (host != null && name != null) {
@@ -227,13 +234,17 @@ class AppController extends ChangeNotifier {
   /// Windows and Android: `ws://<Wi-Fi IP>:<port>`.
   Future<void> _refreshLocalAddress() async {
     if (!LocalHost.supported) return;
+    final ip = await localHost.preferredLanIp();
+    if (ip != lanIp) {
+      lanIp = ip;
+      notifyListeners();
+    }
     final port = hostPort;
     if (port == null) {
       localAddress = null;
       localWebAddress = null;
       return;
     }
-    final ip = await localHost.preferredLanIp();
     localAddress = ip == null ? null : 'ws://$ip:$port';
     localWebAddress = ip == null ? null : 'http://$ip:$port';
   }
@@ -271,16 +282,35 @@ class AppController extends ChangeNotifier {
   }
 
   /// Adds the ws:// scheme when the user typed only host:port.
-  static String normalizeUrl(String raw) {
-    final value = raw.trim();
-    if (value.startsWith('ws://') || value.startsWith('wss://')) return value;
-    return 'ws://$value';
+  static String normalizeUrl(String raw) => HostAddress.normalize(raw);
+
+  /// The address a reset (and the "use this address" button) offers: the
+  /// loopback address on Windows, this device's current LAN address elsewhere.
+  String get suggestedHost => HostAddress.platformDefault(lanIp);
+
+  /// Reads this device's LAN IP again (it changes when the Wi-Fi does).
+  Future<void> refreshLanIp() async {
+    final ip = LocalHost.supported ? await localHost.preferredLanIp() : null;
+    if (ip == lanIp) return;
+    lanIp = ip;
+    notifyListeners();
   }
 
   /// Connects and joins. Saves the address and name only on success.
   /// Returns the error message, or null on success.
   Future<String?> connectWith(String rawHost, String userName) async {
-    var url = normalizeUrl(rawHost);
+    // A port outside 1..65535 or an unreadable host cannot be dialled: say what
+    // is wrong and offer the current address instead of a raw socket error.
+    final check = HostAddress.check(rawHost, lanIp: lanIp);
+    if (check.isBlocking) {
+      final problem = check.issue == HostIssue.empty ? S.t('hostRequired') : S.t('hostInvalid');
+      error = '$problem\n${S.t('hostHintWithSuggestion', {'suggest': check.suggestion ?? suggestedHost})}';
+      phase = Phase.failed;
+      progress = null;
+      notifyListeners();
+      return error;
+    }
+    var url = check.target ?? normalizeUrl(rawHost);
     phase = Phase.connecting;
     error = null;
     progress = null;
@@ -311,7 +341,10 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (e) {
-      error = e is LocalHostException ? e.message : (ws.lastError ?? S.t('connectFailed'));
+      final reason = e is LocalHostException ? e.message : (ws.lastError ?? S.t('connectFailed'));
+      // The usual causes (wrong port, host not running) go with the error, so
+      // the user does not have to guess what to fix.
+      error = '$reason\n\n${S.t('connectHint', {'suggest': suggestedHost})}';
       progress = null;
       phase = Phase.failed;
       notifyListeners();
@@ -367,13 +400,15 @@ class AppController extends ChangeNotifier {
     return connectWith(url, trimmedName);
   }
 
-  /// Resets the server address to the default of this platform: the loopback
-  /// address on Windows, and this device's current LAN address (or the
-  /// documented sample address when none is reachable) elsewhere. The new
-  /// address is saved immediately and shown in the field.
+  /// Resets the server address to the address *this device* has right now:
+  /// while the host runs, exactly the address it shows to other devices
+  /// (`ws://<lan ip>:<port>`); otherwise `ws://<lan ip>:8080` from the current
+  /// network interface, and loopback when no LAN address exists. The address
+  /// is saved immediately and returned for the settings field.
   Future<String> resetHostAddress() async {
-    final lanIp = LocalHost.supported ? await localHost.preferredLanIp() : null;
-    final target = LocalHost.resetHostTarget(lanIp, isWindows: Platform.isWindows);
+    lanIp = LocalHost.supported ? await localHost.preferredLanIp() : null;
+    if (hostPort != null) await _refreshLocalAddress();
+    final target = localAddress ?? HostAddress.platformDefault(lanIp);
     host = target;
     await _store.saveHost(target);
     notifyListeners();
@@ -540,6 +575,16 @@ class AppController extends ChangeNotifier {
   Future<void> setTheme(String value) async {
     theme = value;
     await _store.saveTheme(value);
+    notifyListeners();
+  }
+
+  /// Saves the chosen bundled avatar (or null for the identity circle) and
+  /// redraws every place that shows it. An unknown id is stored as "no avatar",
+  /// so a bad value can never break the join or the drawing.
+  Future<void> setAvatar(String? id) async {
+    final next = isValidAvatarId(id) ? id : null;
+    await store.writeAvatar(next);
+    avatarId = next;
     notifyListeners();
   }
 

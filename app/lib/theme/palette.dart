@@ -133,35 +133,39 @@ class Palette {
   /// Text colour used inside own bubbles.
   Color bubbleText(bool mine) => mine ? (bubbleMineText ?? text) : text;
 
-  /// Frosted glass: an aurora of blue, violet and pink light behind everything,
-  /// with real BackdropFilter panels, a thin light edge and a soft shadow.
-  /// Text stays dark for contrast on the light glass.
+  /// Frosted glass, iOS style: a rich aurora of blue, violet, pink and mint
+  /// light behind everything, real BackdropFilter panels on top, a thin light
+  /// edge, an inner highlight and a soft shadow. Dark text on light glass, and
+  /// own bubbles in iOS blue with white text, like an iPhone message.
   static const glass = Palette(
     dark: false,
     fontFamily: null,
-    bg: Color(0xFFEDF1FE),
-    surface: Color(0xCCFFFFFF),
-    card: Color(0x99FFFFFF),
-    border: Color(0x8CFFFFFF),
-    accent: Color(0xFF4F46E5),
-    accentSoft: Color(0xFF0EA5E9),
-    text: Color(0xFF111827),
-    textMuted: Color(0xFF475569),
-    bubbleMine: Color(0xD9DFE7FF),
-    bubbleOther: Color(0xB3FFFFFF),
-    danger: Color(0xFFDC2626),
+    bg: Color(0xFFE8EFFF),
+    // Enough white under the blur to keep text fully readable, translucent
+    // enough that the aurora still shows through the panel edges.
+    surface: Color(0xBFFFFFFF),
+    card: Color(0xA6FFFFFF),
+    border: Color(0x70FFFFFF),
+    accent: Color(0xFF0A84FF),
+    accentSoft: Color(0xFF5AC8FA),
+    text: Color(0xFF0B1220),
+    textMuted: Color(0xFF4B5563),
+    bubbleMine: Color(0xF20A84FF),
+    bubbleOther: Color(0xE6FFFFFF),
+    danger: Color(0xFFFF3B30),
     onAccent: Color(0xFFFFFFFF),
-    glow: Color(0x3D4F46E5),
-    scrim: Color(0x8A111827),
+    glow: Color(0x330A84FF),
+    scrim: Color(0x8A0B1220),
     onScrim: Color(0xFFFFFFFF),
-    // Blue -> violet -> pink -> sky, the aurora the orbs drift through.
+    bubbleMineText: Color(0xFFFFFFFF),
+    // Sky -> violet -> pink -> mint, the aurora the light orbs drift through.
     backgroundGradient: [
-      Color(0xFF9BB8FF),
-      Color(0xFFC9A7FF),
-      Color(0xFFFFB8E1),
-      Color(0xFF9BE1FF),
+      Color(0xFF6E9BFF),
+      Color(0xFFB18CFF),
+      Color(0xFFFF9FD0),
+      Color(0xFF6FE3FF),
     ],
-    blur: 20.0,
+    blur: 26.0,
   );
 
   /// Soft and feminine: blush-pink accents with sky-blue companions on a
@@ -265,16 +269,20 @@ class Palette {
     accentSoft: Color(0xFF229ED9),
     text: Color(0xFF1B2530),
     textMuted: Color(0xFF7C8A99),
-    bubbleMine: Color(0xFF2AABEE),
+    // Real Telegram light theme: own bubbles are the pale "outgoing" green,
+    // incoming messages stay white.
+    bubbleMine: Color(0xFFEFFDDE),
     bubbleOther: Color(0xFFFFFFFF),
     danger: Color(0xFFE5484D),
     onAccent: Color(0xFFFFFFFF),
     glow: Color(0x332AABEE),
     scrim: Color(0x8A1B2530),
     onScrim: Color(0xFFFFFFFF),
-    bubbleMineText: Color(0xFFFFFFFF),
+    bubbleMineText: Color(0xFF1B2530),
     bubbleCorners: true,
     showTicks: true,
+    // The Telegram wallpapers are drawn by the background painter itself.
+    backgroundGradient: null,
   );
 
   static Palette of(String theme) {
@@ -297,6 +305,15 @@ class Palette {
         return clean;
     }
   }
+
+  /// The card colour with the translucency removed by blending it over the
+  /// background. Menus, dropdowns and dialogs are painted above the page
+  /// without a blur behind them, so they must be opaque or the text behind them
+  /// shows through.
+  Color get solidCard => Color.alphaBlend(card, bg);
+
+  /// Same as [solidCard] for the surface colour.
+  Color get solidSurface => Color.alphaBlend(surface, bg);
 
   /// Accent-to-sky gradient used for header lines and highlights.
   LinearGradient get gradient => LinearGradient(colors: [accent, accentSoft]);
@@ -368,9 +385,61 @@ class Palette {
         ),
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: surface,
+        backgroundColor: solidCard,
         contentTextStyle: TextStyle(color: text),
         behavior: SnackBarBehavior.floating,
+      ),
+      // Overlays (dialogs, dropdown menus, popups) sit above the page with no
+      // blur behind them: they get the opaque blend of the palette, so nothing
+      // shows through and no text is drawn twice on top of itself.
+      dialogTheme: DialogThemeData(
+        backgroundColor: solidCard,
+        surfaceTintColor: Colors.transparent,
+        titleTextStyle: TextStyle(color: text, fontSize: 18, fontWeight: FontWeight.w700, fontFamily: family),
+        contentTextStyle: TextStyle(color: text, fontSize: 14, fontFamily: family),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: solidCard,
+        surfaceTintColor: Colors.transparent,
+        textStyle: TextStyle(color: text, fontSize: 14, fontFamily: family),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      dropdownMenuTheme: DropdownMenuThemeData(
+        menuStyle: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll<Color>(solidCard),
+          surfaceTintColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
+        ),
+        textStyle: TextStyle(color: text, fontSize: 14, fontFamily: family),
+      ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll<Color>(solidCard),
+          surfaceTintColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
+        ),
+        submenuIcon: const WidgetStatePropertyAll<Icon>(Icon(Icons.arrow_right)),
+      ),
+      menuBarTheme: MenuBarThemeData(
+        style: MenuStyle(backgroundColor: WidgetStatePropertyAll<Color>(solidCard)),
+      ),
+      listTileTheme: ListTileThemeData(textColor: text, iconColor: textMuted),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          // Always readable: the selected segment uses the accent, the others
+          // the opaque card colour.
+          backgroundColor: WidgetStateProperty.resolveWith<Color>((states) {
+            if (states.contains(WidgetState.selected)) return accent;
+            return solidCard;
+          }),
+          foregroundColor: WidgetStateProperty.resolveWith<Color>((states) {
+            if (states.contains(WidgetState.selected)) return onAccent;
+            return text;
+          }),
+          side: WidgetStatePropertyAll<BorderSide>(BorderSide(color: border)),
+          textStyle: WidgetStatePropertyAll<TextStyle>(
+            TextStyle(fontSize: 13, fontWeight: FontWeight.w600, fontFamily: family),
+          ),
+        ),
       ),
     );
   }

@@ -1,4 +1,4 @@
-# چت محلی (Flutter + WebSocket + E2EE)
+# L Chat (Flutter + WebSocket + E2EE)
 
 یک اپ چت برای ویندوز و اندروید که به سرور WebSocket در شبکهٔ محلی (LAN) وصل می‌شود.
 روم بسازید، وارد روم‌های فعال شوید و زنده گفتگو کنید. پیام‌ها **سرتاسری رمزنگاری** می‌شوند:
@@ -56,17 +56,22 @@ Release/
   server/
     index.js              سرور
     package.json
+    web/guest.html        صفحهٔ مهمان مرورگر (تولیدشده)
     node_modules/         وابستگی‌ها (ws)
     node.exe              Node.js پرتابل؛ نیاز به نصب Node.js نیست
   ...                     DLL و فایل‌های Flutter
 ```
+
+**پوشهٔ `server/web/` بخشی از بسته است.** استپ «Bundle chat server» در CI پیش از کپی، `node ../server/scripts/build-guest-page.js` را اجرا می‌کند و بعد `server/web/` را کامل (همراه `node_modules/`) داخل `Release/server` می‌گذارد؛ دو بررسی `test -s .../web/guest.html` و `test -f .../node_modules/ws/package.json` هم جلوی بستهٔ ناقص را می‌گیرند. اگر صفحهٔ مهمان در یک بسته نباشد، سرور **کرش نمی‌کند**: یک هشدار در لاگ می‌نویسد، به مرورگر صفحهٔ ۵۰۳ با توضیح «`node scripts/build-guest-page.js` را اجرا کنید» می‌دهد، و WebSocket و اپ کامل کار می‌کنند (همین رفتار در سرور Dart اندروید هم هست).
 
 منطق اجرا:
 
 1. اپ بررسی می‌کند پورت `8080` روی `127.0.0.1` باز است یا نه. اگر باز باشد، سرور از قبل در حال اجراست.
 2. اگر باز نباشد و آدرس هاست به همین دستگاه اشاره کند، `server/node.exe index.js` را در پوشهٔ `server` اجرا می‌کند؛ بدون پنجرهٔ CMD.
 3. تا ۱۰ ثانیه منتظر باز شدن پورت می‌ماند و بعد وصل می‌شود.
-4. اگر `node.exe` همراه نباشد، از `node` سیستم استفاده می‌کند و در صورت نبود آن، پیام خطای واضح می‌دهد.
+4. اگر `node.exe` همراه نباشد، `node.exe` را در `PATH` با مسیر کامل پیدا می‌کند (و اگر پیدا نشد، با `lpApplicationName = null` جست‌وجو را به خود ویندوز می‌سپارد)، پس پیام «نصب است؟» بی‌دلیل نمی‌آید.
+5. ساخت پروسه با `CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT` است؛ بلوک محیط UTF-16 است، پس `PORT`/`HOST` درست به فرزند می‌رسند.
+6. اگر استارت شکست بخورد، **۱۰ خط آخر `server-stderr.log`** در همان پیام خطا نشان داده می‌شود؛ اگر لاگ خالی بود، مسیر لاگ و کد خطای Win32 می‌آید و در تنظیمات دکمهٔ **مشاهده لاگ سرور** (با کپی) هم هست.
 
 آدرس‌ها:
 
@@ -166,11 +171,23 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 
 **صفحهٔ تنظیمات** (از صفحهٔ روم‌ها با آیکون چرخ‌دنده): آدرس هاست، نام نمایشی، تم و زبان. تغییر تم و زبان فوری اعمال و ذخیره می‌شود. تغییر آدرس یا نام، اتصال مجدد می‌سازد.
 
+### ۶٫۱ بررسی و اصلاح خودکار آدرس اتصال
+
+- **پورت:** پورت باید بین ۱ تا ۶۵۵۳۵ باشد؛ پورت سرور **۸۰۸۰** است. پورت خارج از این بازه یا آدرس ناخوانا پیش از اتصال رد می‌شود و آدرس پیشنهادی همان پلتفرم (`ws://127.0.0.1:8080` در ویندوز، `ws://<IP فعلی>:8080` در اندروید) با یک دکمه پیشنهاد می‌شود. پورتی غیر از ۸۰۸۰ فقط **هشدار** می‌دهد (چون هاست خود دستگاه می‌تواند روی ۸۰۸۱–۸۰۸۴ هم اجرا شود) با دکمهٔ «استفاده از پورت ۸۰۸۰».
+- **طرح آدرس:** اگر `ws://` نوشته نشده باشد (یا `http(s)://` باشد) خودکار به `ws://`/`wss://` تبدیل می‌شود و یک راهنمای کوتاه نشان داده می‌شود.
+- **IP قدیمی:** اگر آدرس ذخیره‌شده یک IP محلی است که با IP فعلی این دستگاه یکی نیست، کنار فیلد هشدار «IP فعلی این دستگاه … است» با دکمهٔ **استفاده از IP فعلی** می‌آید (پورت انتخابی حفظ می‌شود).
+- **پیام خطای اتصال:** علاوه بر جزئیات، همیشه این راهنما هم می‌آید: پورت درست ۸۰۸۰ است، سرور روی دستگاه میزبان روشن باشد، و اگر باز هم وصل نشد آدرس را بازنشانی کنید. در صفحهٔ خطا دکمهٔ **بازنشانی آدرس و تلاش مجدد** هست.
+- **دکمهٔ Reset** (آیکون چرخش کنار فیلد): آدرس را به **آدرس فعلی همین دستگاه** برمی‌گرداند و فوراً ذخیره می‌کند؛ یعنی همان `ws://<IP LAN فعلی>:<پورت>` که هنگام هاست‌شدن در صفحهٔ اتصال نمایش داده می‌شود (اگر هاست روشن باشد، دقیقاً همان آدرس با همان پورت). اگر هیچ IP محلی نباشد (آفلاین یا بدون Wi-Fi) به `ws://127.0.0.1:8080` برمی‌گردد و هرگز یک IP ثابت/قدیمی نمی‌گذارد. در اولین اجرا هم فیلد آدرس به‌جای مقدار نمونه، با IP فعلی دستگاه پر می‌شود.
+- منطق این بررسی‌ها در `app/lib/services/host_address.dart` (بدون وابستگی به Flutter) است و `app/test/host_address_test.dart` آن را تست می‌کند: نرمال‌سازی، بازهٔ پورت، IP قدیمی، تبدیل `http(s)`، IPv6 و پیش‌فرض هر پلتفرم.
+
 ## ۷. تم‌ها و زبان
 
 - **تم هکری:** پس‌زمینهٔ سیاه-سبز، لهجهٔ سبز نئونی با سایهٔ درخشان، فونت JetBrains Mono، شبکهٔ متحرک و خط‌های اسکن.
 - **تم تمیز:** پس‌زمینهٔ روشن، آبی حرفه‌ای، کارت‌ها و سایه‌های ملایم.
+- **تم شیشه‌ای (Glass، شبیه iOS):** شفق قطبی رنگی (آبی/بنفش/صورتی/نعنایی) با orbهای نورانی پشت همه‌چیز، و روی آن شیشهٔ مات واقعی با `BackdropFilter`، حاشیهٔ نازک روشن، highlight داخلی و سایهٔ نرم؛ گوشه‌های گرد بزرگ، هدر/حباب/کارت/منو/دیالوگ/فیلد ورودی همه با یک زبان. حباب پیام خودی آبی iOS با متن سفید و حباب دیگران شیشهٔ سفید است. منوها و دیالوگ‌ها با رنگ **مات** (blend پالت روی پس‌زمینه) کشیده می‌شوند، پس هیچ متنی از لایهٔ زیر دیده نمی‌شود.
+- **تم تلگرام:** هدر آبی `#2AABEE`، حباب خودی سبز روشن کلاسیک تلگرام (`#EFFDDE`)، حباب دیگران سفید، گوشه‌های نامتقارن، تیک‌ها و فیلد ورودی تلگرامی. پس‌زمینه‌ها: **آسمان آبی، نعنایی، یاسی، غروب، شب آبی و خاکستری روشن** — هر کدام یک گرادیان نرم + الگوی **doodle کم‌رنگ تلگرام** (هواپیما، ستاره، قلب، ابر، برگ، حباب، نت) و نسخهٔ تیره. پیش‌فرض تلگرام = آسمان آبی.
 - **زبان:** فارسی (RTL) و انگلیسی (LTR). انتخاب زبان با فرمت ساعت و جهت متن اعمال می‌شود.
+- **برچسب پس‌زمینه‌ها:** همهٔ شناسه‌ها (`bg_aurora`, `bg_tg_sky`, …) نام فارسی/انگلیسی دارند و هرگز کلید خام در UI دیده نمی‌شود؛ اگر ترجمه‌ای نبود، نام خوانا از شناسه ساخته می‌شود. صفحهٔ تنظیمات هم به کارت‌های جداگانه (اتصال، آواتار، میزبانی، دستگاه، ظاهر، چت، اعلان‌ها، پیشرفته) با فاصلهٔ کافی تقسیم شده تا هیچ کنترلی روی برچسب دیگری نیفتد.
 
 ## ۷٫۱ اعلان‌ها، نشان‌های خوانده‌نشده و جستجو
 
@@ -189,6 +206,15 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 - **نمایشگر تصویر در برنامه:** تصاویر داخل برنامه با بزرگ‌نمایی و ورق‌زدن بین تصاویر همان روم باز می‌شوند.
 - **کشیدن و رها کردن (ویندوز):** فایل‌هایی که روی پنجره رها کنید به همان روم فرستاده می‌شوند.
 - **همگام‌سازی ساعت:** اختلاف ساعت با هاست از `serverTime` پیام خوش‌آمد گرفته و ذخیره می‌شود؛ نمایش و ترتیب پیام‌ها بر اساس زمان هاست (`receivedAt`) است.
+
+## ۷٫۳ آواتارها
+
+- **۵۰ آواتار آمادهٔ DiceBear** به‌صورت PNG ۲۵۶×۲۵۶ در `app/assets/avatars/av_01.png` … `av_50.png` **داخل بسته** هستند (بدون دانلود، بدون CDN، بدون وابستگی شبکه). شش استایل با seed ثابت هر شناسه ترکیب شده‌اند: `avataaars`، `lorelei`، `adventurer`، `bottts`، `thumbs` و `micah`. حجم کل ~۵۸۰ کیلوبایت است.
+- اسکریپت تولید: `scripts/avatars/generate-avatars.js` (Node + `@dicebear/core` + `@dicebear/collection` + `@resvg/resvg-js`). فقط وقتی پک عوض شود اجرا می‌شود؛ خروجی در ریپو کامیت است. لایسنس استایل‌ها و attribution در `app/assets/avatars/LICENSE.md` و `THIRD_PARTY_NOTICES.md`.
+- **منوی انتخاب آواتار:** یک دیالوگ با شبکهٔ ریسپانسیو (۳ تا ۸ ستون بر اساس عرض پنجره)، اسکرول‌پذیر، سلول‌های همیشه مربع و بدون بریدگی، سازگار با RTL/LTR، با رنگ‌های پالت همان تم (خوانا در روشن و تاریک). انتخاب با تیک دیده می‌شود و بلافاصله ذخیره می‌شود.
+- انتخاب در حافظهٔ امن دستگاه (`identity_avatar`) می‌ماند (بعد از **ری‌استارت** هم)، با `avatarId` در `join` فرستاده می‌شود و به پیام‌های تازه و تاریخچه، فهرست اعضا، هدر صفحهٔ روم‌ها و حباب پیام‌های دیگران می‌رسد.
+- «بدون آواتار» (خانهٔ اول شبکه) به دایرهٔ رنگ هویتی با حرف اول نام برمی‌گردد؛ `avatarId` نامعتبر، null یا فایل ناموجود هم همان دایره را می‌کشد (`errorBuilder`) و هیچ خطایی در UI نمی‌دهد.
+- صفحهٔ مهمان مرورگر همین PNGها را از هاست می‌گیرد (`/avatars/av_XX.png`)؛ اگر هاستی آن‌ها را نداشته باشد، تصویر مخفی می‌شود و فقط نام فرستنده می‌ماند.
 
 ## ۸. رمزنگاری سرتاسری (E2EE)
 
@@ -330,8 +356,15 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 
 # English summary
 
-**Local Chat** is a Flutter app (Windows and Android) that talks to a WebSocket host on the LAN. Messages are end-to-end encrypted by default: the server stores and relays only ciphertext, kept in RAM with a cap of 100 messages per room. A room owner can turn that encryption off per room (a loud warning says the host can then read new messages, and messages encrypted before stay encrypted), and a room can carry a password that only gates joining — the host keeps a salted hash of it, never the password itself. Rooms are kept in RAM when they become empty; only the owner can delete a room (`delete_room`), rename it, or remove members. The owner token is given only to the creator and is kept in RAM by the app for the session.
+**L Chat** is a Flutter app (Windows and Android) that talks to a WebSocket host on the LAN. Messages are end-to-end encrypted by default: the server stores and relays only ciphertext, kept in RAM with a cap of 100 messages per room. A room owner can turn that encryption off per room (a loud warning says the host can then read new messages, and messages encrypted before stay encrypted), and a room can carry a password that only gates joining — the host keeps a salted hash of it, never the password itself. Rooms are kept in RAM when they become empty; only the owner can delete a room (`delete_room`), rename it, or remove members. The owner token is given only to the creator and is kept in RAM by the app for the session.
 
+- **Windows bundle and start-hosting errors**: the release's `server/` folder carries `web/guest.html` and `node_modules/` (the build regenerates the guest page and fails if either is missing); a server without the page keeps running and answers 503 to browsers. Start-hosting errors show the last lines of `server-stderr.log`, and the settings screen has a "view server log" dialog with the path and a copy button.
+- **Avatars**: 50 DiceBear PNGs (256x256, six styles, fixed seeds) are committed under `app/assets/avatars/` and generated by `scripts/avatars/generate-avatars.js`; licences and credits are in `app/assets/avatars/LICENSE.md` and `THIRD_PARTY_NOTICES.md`. The picker is a dialog with a responsive (3–8 column), scrollable, RTL-aware grid from the theme palette; choices persist on the device, travel with `join`, and show in messages, history, the member list and the rooms header. A null/invalid id falls back to the identity circle. The guest page loads the same PNGs from `/avatars/av_XX.png` and hides the image when a host has none.
+- **Glass theme (iOS-like)**: aurora gradient with drifting light orbs, real `BackdropFilter` panels with a thin light edge and inner highlight, iOS-blue own bubbles with white text, and opaque blended colours for dialogs, menus and dropdowns so nothing shows through. The settings screen is split into separate cards with their own spacing, so no control overlaps another label.
+- **Telegram theme**: `#2AABEE` header, classic light-green outgoing bubbles, white incoming bubbles, asymmetric corners, subtle ticks, and six real wallpapers (sky, mint, lilac, sunset, night, light grey) built from soft gradients with the faint Telegram doodle pattern; sky is the default.
+- **Background labels**: every background id has an fa/en name and the UI falls back to a readable name built from the id, so a raw key such as `bg_aurora` is never shown.
+- **Name**: the display name is **L Chat** on Android (`android:label`), Windows (window title and Runner metadata, patched by `scripts/generate_platforms.sh`), the browser guest page and the UI; the applicationId, package name and internal project name are unchanged.
+- **Server address checks**: a port outside 1..65535 (or an unreadable host) is refused before dialling with the platform default offered, a port other than 8080 shows a hint with "use port 8080", and a saved LAN IP that no longer matches the device offers "use current IP". Every connection error carries the 8080/is-the-server-on/reset advice, and Reset still returns to the platform default. Logic lives in `app/lib/services/host_address.dart` and is unit-tested in `app/test/host_address_test.dart`.
 - **Guests are chat-and-files only**: the guest page has no room creation form, no management and no games; it keeps the plain light/dark theme, and guests can send files up to 8 MB encrypted with the room key. Both clients badge the room owner (👑) and guests (🌐) next to names, from `senderOwner`/`senderGuest`/`isGuest`.
 - **In-app audio and video**: audio and video messages play inside the app (media_kit on Android and Windows) with play/pause, seek, mute, fullscreen and close; the decrypted file lives in the temp cache only until the player closes.
 - **Durable offline queue**: messages written without a host are sealed on disk with a device key from secure storage (never plaintext, even in rooms without end-to-end encryption), re-encrypted with the new session's sender id when the connection is back, and can be retried or deleted from the composer.
@@ -340,9 +373,9 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 - **Windows build**: the release folder contains `server/` with `node_modules` and a portable `node.exe`. The app starts the bundled server (hidden) when port 8080 is closed and it points to this machine. It shows the LAN address to share.
 - **Android**: connects only; it never runs a host.
 - **First run**: enter host, name, theme and language. They are saved after a successful connection. Later launches connect automatically; errors offer retry and edit.
-- **Themes**: "hacker" (neon green, monospace, animated grid) and "clean" (light, blue). **Languages**: Persian (RTL) and English (LTR).
+- **Themes**: "hacker" (neon green, monospace, animated grid), "clean" (light, blue), **glass** (iOS-style frosted panels over an aurora), **telegram** (blue header, green outgoing bubbles, doodle wallpapers), plus blue-pink, mono, normal dark and neon light. **Languages**: Persian (RTL) and English (LTR).
 - **Crypto**: X25519 keys per device (private key in secure storage). The room key is a random AES-256-GCM key created by the first member and wrapped for each new member with X25519 + HKDF-SHA256 + AES-GCM. Messages are AES-256-GCM with AAD = roomId, senderId, timestamp.
 - **Unread, notifications, search**: per-room unread badges (mention dot included) from a read position in secure storage; Android system notifications plus an in-app Windows banner (body text off by default); `@mentions` for room members; global search over rooms, people and message text, and search inside a room (`Ctrl+F`), all decrypted in memory only.
 - **Links and data**: room links (`localchat://room?host=…&id=…&name=…`), a passphrase-sealed backup (`.lcbackup`, PBKDF2 + AES-256-GCM) of rooms, keys and history, a device-data section that lists and removes a room's local copy, an in-app image viewer, Windows drag & drop, an in-memory offline outbox, delivery/read ticks, and host clock synchronisation for display and ordering.
-- **Limits**: public keys are relayed by the server without out-of-band verification (no safety codes yet), and usernames and timestamps are visible to the server. Video and audio files still open in the system app, and the offline outbox does not survive killing the app (nothing plaintext is written, so it is not persisted).
+- **Limits**: public keys are relayed by the server without out-of-band verification (no safety codes yet), and usernames and timestamps are visible to the server. The queued-message key lives in secure storage, so an undelivered message is lost if the device wipes that key.
 - **CI**: server tests, Android APK, and the Windows bundle with a smoke test of the bundled Node.js.

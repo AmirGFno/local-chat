@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -47,8 +46,9 @@ class SettingsStore {
   static const _legacyHostKey = 'host';
   static const _legacyNameKey = 'display_name';
 
-  /// Default host shown on first run: loopback on Windows, a sample LAN address elsewhere.
-  static String defaultHost() => Platform.isWindows ? 'ws://127.0.0.1:8080' : 'ws://192.168.1.104:8080';
+  /// Fallback host shown on first run, before the current LAN address is read
+  /// (the settings screen replaces it with ws://<lan ip>:8080).
+  static String defaultHost() => 'ws://127.0.0.1:8080';
 
   Future<SavedPrefs> load() async {
     final prefs = await SharedPreferences.getInstance();

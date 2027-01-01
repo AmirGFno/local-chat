@@ -179,8 +179,28 @@ const Map<String, String> _guestPageHeaders = {
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
   'Content-Security-Policy':
-      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'none'; base-uri 'none'; form-action 'none'",
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self'; base-uri 'none'; form-action 'none'",
 };
+
+/// Shown instead of the guest page when the built page is empty or missing
+/// (the same fallback as server/index.js).
+const String kGuestPageMissingHtml = '''
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L Chat — guest page unavailable</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 32px; background: #eef1fe; color: #101828; }
+  main { max-width: 520px; margin: 0 auto; background: #fff; border-radius: 14px; padding: 20px 22px; }
+  code { background: #f1f5f9; border-radius: 6px; padding: 2px 6px; }
+  p { line-height: 1.7; }
+</style></head>
+<body><main>
+  <h1>Guest page is not built</h1>
+  <p>The chat server is running, but the browser guest page is missing from this build.</p>
+  <p>Build it with <code>node scripts/build-guest-page.js</code>.</p>
+  <p>The app itself connects over WebSocket and is not affected.</p>
+</main></body></html>''';
 
 class _Member {
   _Member(this.clientId, this.name, this.publicKey,
@@ -322,16 +342,35 @@ class ChatServer {
   }
 
   /// Plain GET: the guest web page on `/` (or `/guest`). Everything else is 404.
+  ///
+  /// A missing guest page answers 503 with a short page that explains how to
+  /// build it: the WebSocket protocol never depends on the page, and serving it
+  /// must never take the server down (same rule as server/index.js).
   void _servePage(HttpRequest request) {
     final response = request.response;
-    if (request.method == 'GET' && (request.uri.path == '/' || request.uri.path == '/guest')) {
-      response.statusCode = HttpStatus.ok;
-      response.headers.contentType = ContentType('text', 'html', charset: 'utf-8');
-      _guestPageHeaders.forEach(response.headers.set);
-      response.write(kGuestPageHtml);
-    } else {
-      response.statusCode = HttpStatus.notFound;
-      response.write('Not found');
+    try {
+      if (request.method == 'GET' && (request.uri.path == '/' || request.uri.path == '/guest')) {
+        response.headers.contentType = ContentType('text', 'html', charset: 'utf-8');
+        _guestPageHeaders.forEach(response.headers.set);
+        if (kGuestPageHtml.isEmpty) {
+          response.statusCode = HttpStatus.serviceUnavailable;
+          response.write(kGuestPageMissingHtml);
+        } else {
+          response.statusCode = HttpStatus.ok;
+          response.write(kGuestPageHtml);
+        }
+      } else {
+        response.statusCode = HttpStatus.notFound;
+        response.write('Not found');
+      }
+    } catch (_) {
+      // A broken page response must not reach the chat protocol.
+      try {
+        response.statusCode = HttpStatus.internalServerError;
+        response.write('Error');
+      } catch (_) {
+        // The response is already gone.
+      }
     }
     response.close().catchError((_) {});
   }

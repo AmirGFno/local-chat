@@ -586,7 +586,7 @@ void main() {
       expect(res.headers.contentType?.mimeType, 'text/html');
       expect(res.headers.value('content-security-policy'), contains("connect-src 'self' ws: wss:"));
       final body = await res.transform(utf8.decoder).join();
-      expect(body, contains('Local chat'));
+      expect(body, contains('L Chat'));
       expect(body, kGuestPageHtml);
 
       final missing = await (await client.getUrl(Uri.parse('http://127.0.0.1:${server.boundPort}/nope'))).close();

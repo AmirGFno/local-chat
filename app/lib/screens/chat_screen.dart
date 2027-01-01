@@ -661,10 +661,17 @@ class _ChatScreenState extends State<ChatScreen> {
                   for (final m in list)
                     ListTile(
                       dense: true,
-                      leading: Icon(
-                        m.isOwner ? Icons.workspace_premium_outlined : Icons.person_outline,
-                        color: m.isOwner ? p.accent : p.textMuted,
-                      ),
+                      leading: isValidAvatarId(m.avatarId)
+                          ? IdentityAvatar(
+                              avatarId: m.avatarId,
+                              colorIndex: m.colorIndex,
+                              size: 34,
+                              name: m.name,
+                            )
+                          : Icon(
+                              m.isOwner ? Icons.workspace_premium_outlined : Icons.person_outline,
+                              color: m.isOwner ? p.accent : p.textMuted,
+                            ),
                       title: Row(
                         children: [
                           Flexible(
@@ -1230,7 +1237,7 @@ class _ChatScreenState extends State<ChatScreen> {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: p.card,
+        backgroundColor: p.solidCard,
         title: Text(S.t('details')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1290,7 +1297,7 @@ class _ChatScreenState extends State<ChatScreen> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
-        backgroundColor: p.card,
+        backgroundColor: p.solidCard,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640, maxHeight: 520),
           child: Padding(
@@ -2822,7 +2829,7 @@ class _RoomSearchDialogState extends State<_RoomSearchDialog> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     return AlertDialog(
-      backgroundColor: p.card,
+      backgroundColor: p.solidCard,
       title: Text(S.t('searchInRoom')),
       content: SizedBox(
         width: 460,

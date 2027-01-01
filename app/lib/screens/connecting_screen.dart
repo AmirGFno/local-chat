@@ -52,7 +52,16 @@ class ConnectingScreen extends StatelessWidget {
                           textAlign: TextAlign.center,
                           style: TextStyle(color: p.danger),
                         ),
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 14),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            await app.resetHostAddress();
+                            app.retry();
+                          },
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          label: Text(S.t('resetAndRetry')),
+                        ),
+                        const SizedBox(height: 14),
                         Row(
                           children: [
                             Expanded(

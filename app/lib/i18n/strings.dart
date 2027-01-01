@@ -14,6 +14,10 @@ class S {
     _language = lang == 'en' ? 'en' : 'fa';
   }
 
+  /// True when a key has a translation (used for fallbacks such as
+  /// background labels, so a raw key like `bg_aurora` is never shown).
+  static bool has(String key) => _table.containsKey(key);
+
   static String t(String key, [Map<String, String> args = const {}]) {
     final entry = _table[key];
     var text = entry == null ? key : (entry[_language] ?? entry['en'] ?? key);
@@ -24,13 +28,17 @@ class S {
   }
 
   static const Map<String, Map<String, String>> _table = {
-    'appTitle': {'fa': 'چت محلی', 'en': 'Local Chat'},
+    'appTitle': {'fa': 'L Chat', 'en': 'L Chat'},
     'setupTitle': {'fa': 'راه‌اندازی اولیه', 'en': 'First-time setup'},
     'setupIntro': {
       'fa': 'آدرس سرور، نام نمایشی و ظاهر برنامه را انتخاب کنید. بعد از اتصال موفق ذخیره می‌شوند.',
       'en': 'Choose the server address, display name and appearance. They are saved after a successful connection.',
     },
     'settingsTitle': {'fa': 'تنظیمات', 'en': 'Settings'},
+    'connectionSection': {'fa': 'اتصال', 'en': 'Connection'},
+    'hostSection': {'fa': 'میزبانی روی این دستگاه', 'en': 'Host on this device'},
+    'deviceSection': {'fa': 'دستگاه‌ها', 'en': 'Devices'},
+    'backupSection': {'fa': 'پشتیبان‌گیری', 'en': 'Backup'},
     'hostLabel': {'fa': 'آدرس هاست', 'en': 'Host address'},
     'nameLabel': {'fa': 'نام نمایشی', 'en': 'Display name'},
     'themeLabel': {'fa': 'تم', 'en': 'Theme'},
@@ -81,6 +89,35 @@ class S {
     'nameRequired': {'fa': 'نام نمایشی را وارد کنید.', 'en': 'Enter a display name.'},
     'hostRequired': {'fa': 'آدرس هاست را وارد کنید.', 'en': 'Enter the host address.'},
     'resetAddress': {'fa': 'بازنشانی به پیش‌فرض', 'en': 'Reset to default'},
+    'hostInvalid': {'fa': 'آدرس هاست درست نیست.', 'en': 'The host address is not valid.'},
+    'hostBadPort': {
+      'fa': 'پورت باید بین ۱ تا ۶۵۵۳۵ باشد و پورت سرور ۸۰۸۰ است.',
+      'en': 'The port must be between 1 and 65535; the server uses 8080.',
+    },
+    'hostHintWithSuggestion': {
+      'fa': 'آدرس باید شکل ws://IP:8080 داشته باشد. آدرس پیشنهادی: {suggest}',
+      'en': 'The address must look like ws://IP:8080. Try: {suggest}',
+    },
+    'connectHint': {
+      'fa': 'پورت درست ۸۰۸۰ است؛ مطمئن شوید سرور روی دستگاه میزبان روشن است. اگر باز هم وصل نشد، آدرس را بازنشانی کنید. آدرس پیشنهادی: {suggest}',
+      'en': 'The correct port is 8080 and the server must be running on the host machine. If it still fails, reset the address. Try: {suggest}',
+    },
+    'hostPortHint': {
+      'fa': 'پورت سرور ۸۰۸۰ است؛ این آدرس از پورت {port} استفاده می‌کند.',
+      'en': 'The server listens on 8080; this address uses port {port}.',
+    },
+    'hostSchemeHint': {
+      'fa': 'ws:// خودکار به ابتدای آدرس اضافه می‌شود.',
+      'en': 'ws:// is added in front of the address automatically.',
+    },
+    'hostStaleIpHint': {
+      'fa': 'IP فعلی این دستگاه {ip} است؛ آدرس ذخیره‌شده به یک IP قدیمی اشاره می‌کند.',
+      'en': 'This device is now {ip}; the saved address points at an old IP.',
+    },
+    'useCurrentIp': {'fa': 'استفاده از IP فعلی', 'en': 'Use current IP'},
+    'useSuggestedAddress': {'fa': 'استفاده از آدرس پیشنهادی', 'en': 'Use suggested address'},
+    'useSuggestedPort': {'fa': 'استفاده از پورت ۸۰۸۰', 'en': 'Use port 8080'},
+    'resetAndRetry': {'fa': 'بازنشانی آدرس و تلاش مجدد', 'en': 'Reset address & retry'},
     'resetAddressDone': {'fa': 'آدرس به پیش‌فرض برگردانده شد.', 'en': 'Address reset to default.'},
     'hostOnPhone': {
       'fa': 'این گوشی را میزبان گفتگو کن',
@@ -133,9 +170,22 @@ class S {
       'en': 'Bundled server not found. Start the server manually.',
     },
     'nodeMissing': {
-      'fa': 'اجرای سرور ناموفق بود (Node.js نصب است؟): {error}',
-      'en': 'Could not start the server (is Node.js installed?): {error}',
+      'fa': 'اجرای سرور ناموفق بود (Node.js نصب است؟). جزئیات پایین آمده است.',
+      'en': 'Could not start the server (is Node.js installed?). The details are below.',
     },
+    'nodeSpawnFailed': {
+      'fa': 'اجرای Node.js ممکن نشد (نه node.exe همراه برنامه بود، نه در PATH): {error}',
+      'en': 'Could not launch Node.js (no bundled node.exe, and none on PATH): {error}',
+    },
+    'serverLogEmpty': {
+      'fa': 'لاگ سرور خالی است. مسیر لاگ: {path}',
+      'en': 'The server log is empty. Log path: {path}',
+    },
+    'win32Error': {'fa': 'کد خطای Win32: {error}', 'en': 'Win32 error code: {error}'},
+    'viewLog': {'fa': 'مشاهده لاگ سرور', 'en': 'View server log'},
+    'serverLogTitle': {'fa': 'لاگ سرور', 'en': 'Server log'},
+    'logEmpty': {'fa': 'لاگی برای نمایش نیست.', 'en': 'There is no log to show.'},
+    'logPath': {'fa': 'مسیر: {path}', 'en': 'Path: {path}'},
     'hostTimeout': {
       'fa': 'سرور پاسخ نداد. آدرس و اتصال شبکه را بررسی کنید.',
       'en': 'The server did not respond. Check the address and network.',
@@ -406,6 +456,13 @@ class S {
     'bg_shapes': {'fa': 'اشکال محو', 'en': 'Faded shapes'},
     'bg_paper': {'fa': 'بافت کاغذی', 'en': 'Paper texture'},
     'bg_plain': {'fa': 'ساده', 'en': 'Plain'},
+    'bg_aurora': {'fa': 'شفق قطبی (شیشه‌ای)', 'en': 'Aurora'},
+    'bg_tg_sky': {'fa': 'تلگرام: آسمان آبی', 'en': 'Telegram sky blue'},
+    'bg_tg_mint': {'fa': 'تلگرام: نعنایی', 'en': 'Telegram mint'},
+    'bg_tg_lilac': {'fa': 'تلگرام: یاسی', 'en': 'Telegram lilac'},
+    'bg_tg_sunset': {'fa': 'تلگرام: غروب', 'en': 'Telegram sunset'},
+    'bg_tg_night': {'fa': 'تلگرام: شب آبی', 'en': 'Telegram night'},
+    'bg_tg_grey': {'fa': 'تلگرام: خاکستری روشن', 'en': 'Telegram light grey'},
     'ownerBadge': {'fa': 'مالک', 'en': 'Owner'},
     'leaveRoomTitle': {'fa': 'روم حذف شود یا باز بماند؟', 'en': 'Delete the room or keep it open?'},
     'leaveRoomBody': {
@@ -435,6 +492,10 @@ class S {
     'forward': {'fa': 'فرستادن به روم', 'en': 'Forward'},
     'pinMessage': {'fa': 'پین کردن پیام', 'en': 'Pin message'},
     'yourAvatar': {'fa': 'آواتار شما', 'en': 'Your avatar'},
+    'chooseAvatar': {'fa': 'انتخاب آواتار', 'en': 'Choose avatar'},
+    'avatarPickerTitle': {'fa': 'آواتار خود را انتخاب کنید', 'en': 'Pick your avatar'},
+    'avatarNone': {'fa': 'بدون آواتار (دایرهٔ رنگی)', 'en': 'No avatar (colour circle)'},
+    'avatarSaved': {'fa': 'آواتار ذخیره شد.', 'en': 'Avatar saved.'},
     'avatarHint': {
       'fa': 'یک آواتار از آپشن‌های موجود انتخاب کنید تا در اعضای روم و بلوک‌های پیام نمایش داده شود. در صورت عدم انتخاب، حلقه رنگ هویت نشان می‌شود.',
       'en': 'Pick a bundled avatar to show in room members and message bubbles. Without one, your identity-colour circle shows.',

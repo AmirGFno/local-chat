@@ -1,0 +1,14 @@
+{
+  "name": "local-chat-avatars",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Generates the 50 bundled avatar PNGs from DiceBear styles (build time only).",
+  "scripts": {
+    "build": "node generate-avatars.js"
+  },
+  "dependencies": {
+    "@dicebear/collection": "^9.4.3",
+    "@dicebear/core": "^9.4.3",
+    "@resvg/resvg-js": "^2.6.2"
+  }
+}

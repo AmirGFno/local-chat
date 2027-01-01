@@ -292,7 +292,15 @@ jobs:
           rm -rf "$RELEASE/server"
           mkdir -p "$RELEASE/server"
           cp ../server/index.js ../server/package.json "$RELEASE/server/"
+          # The guest web page is generated from server/web; build it so the
+          # bundled server always has web/guest.html next to index.js (without
+          # it the server would start with no browser page).
+          node ../server/scripts/build-guest-page.js
+          cp -R ../server/web "$RELEASE/server/"
           cp -R ../server/node_modules "$RELEASE/server/"
+          # Fail the build, not the user's start-hosting, if a file is missing.
+          test -s "$RELEASE/server/web/guest.html"
+          test -f "$RELEASE/server/node_modules/ws/package.json"
 
       - name: Bundle portable Node.js runtime
         shell: pwsh

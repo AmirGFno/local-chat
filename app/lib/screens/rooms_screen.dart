@@ -8,6 +8,7 @@ import '../i18n/strings.dart';
 import '../models/chat_item.dart';
 import '../models/room_icons.dart';
 import '../models/room_list_diff.dart';
+import '../theme/identity.dart';
 import '../theme/palette.dart';
 import '../widgets/app_background.dart';
 import '../widgets/window_controls.dart';
@@ -300,6 +301,16 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                // The device's own avatar, from the same palette as the rest.
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: IdentityAvatar(
+                    avatarId: app.avatarId,
+                    colorIndex: app.ws.colorIndex,
+                    size: 24,
+                    name: app.name ?? '',
+                  ),
+                ),
                 Flexible(
                   child: Text(S.t('roomsTitle'), maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
