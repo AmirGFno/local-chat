@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'dart:async';
+import 'dart:io';
 
 import '../i18n/strings.dart';
 import '../services/crypto_service.dart';
@@ -319,6 +320,19 @@ class AppController extends ChangeNotifier {
     return connectWith(url, trimmedName);
   }
 
+  /// Resets the server address to the default of this platform: the loopback
+  /// address on Windows, and this device's current LAN address (or the
+  /// documented sample address when none is reachable) elsewhere. The new
+  /// address is saved immediately and shown in the field.
+  Future<String> resetHostAddress() async {
+    final lanIp = LocalHost.supported ? await localHost.preferredLanIp() : null;
+    final target = LocalHost.resetHostTarget(lanIp, isWindows: Platform.isWindows);
+    host = target;
+    await _store.saveHost(target);
+    notifyListeners();
+    return target;
+  }
+
   void retry() {
     final h = host;
     final n = name;
@@ -429,6 +443,11 @@ class AppController extends ChangeNotifier {
     ws.status.removeListener(_onWsStatus);
     _stopWatchingHostAddress();
     ws.disconnect();
+    // Closing the app ends the Node host this device started, so the next
+    // launch never meets a leftover process (or a stale lock) on the port.
+    if (Platform.isWindows) {
+      unawaited(localHost.stop().catchError((_) {}));
+    }
     super.dispose();
   }
 }
