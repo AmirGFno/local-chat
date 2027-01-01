@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../i18n/strings.dart';
 import '../theme/palette.dart';
 
 /// Background ids per theme. Labels are in i18n as `bg_<id>`.
@@ -21,10 +22,32 @@ const List<String> kGlassBackgrounds = ['aurora', 'plain', 'dots', 'shapes'];
 /// Light neon: thin cyan and violet line patterns on cream.
 const List<String> kNeonLightBackgrounds = ['circuit', 'grid', 'dots', 'plain'];
 
-/// Telegram: the classic soft gradient wallpapers plus faded geometry and a
-/// plain colour. All presets are static (no animation) and draw with the
-/// palette colours, so they stay in harmony with the active theme.
-const List<String> kTelegramBackgrounds = ['tg_blue', 'tg_green', 'tg_violet', 'tg_pink', 'tg_shapes', 'tg_plain'];
+/// Telegram: classic soft wallpapers, like the real app. Each one is a gentle
+/// multi-stop gradient with the Telegram doodle pattern drawn very faintly on
+/// top (plane, star, heart, cloud, leaf, bubble, note), light and dark.
+/// Static (no animation) and independent of the palette, so the wallpaper looks
+/// the same as in Telegram while the bubbles stay readable on it.
+const List<String> kTelegramBackgrounds = [
+  'tg_sky',
+  'tg_mint',
+  'tg_lilac',
+  'tg_sunset',
+  'tg_night',
+  'tg_grey',
+  'tg_plain',
+];
+
+/// Localised name of a background id.
+///
+/// A missing translation falls back to a readable name built from the id
+/// ("tg_violet" -> "Tg violet") instead of showing the raw key `bg_tg_violet`.
+String backgroundLabel(String id) {
+  final key = 'bg_$id';
+  if (S.has(key)) return S.t(key);
+  final words = id.replaceAll('_', ' ').trim();
+  if (words.isEmpty) return id;
+  return words[0].toUpperCase() + words.substring(1);
+}
 
 /// Background choices for a theme.
 List<String> backgroundsFor(String theme) {
@@ -128,6 +151,17 @@ class _ChatBackgroundState extends State<ChatBackground> with SingleTickerProvid
   }
 }
 
+/// The Telegram wallpapers, from the app's own presets: sky, mint, lilac,
+/// sunset, night and light grey.
+const List<List<Color>> _tgWallpaperStops = [
+  [Color(0xFFA9D7FF), Color(0xFFDCEEFF), Color(0xFFF4FAFF)],
+  [Color(0xFFB4EED2), Color(0xFFE3FBEC), Color(0xFFF7FFFA)],
+  [Color(0xFFD3C4FF), Color(0xFFF0E9FF), Color(0xFFFFFBFF)],
+  [Color(0xFFFFC3AC), Color(0xFFFFE2D2), Color(0xFFFFF6F0)],
+  [Color(0xFF0E2038), Color(0xFF1C3B5E), Color(0xFF0A1424)],
+  [Color(0xFFE6EAEF), Color(0xFFF7F9FB), Color(0xFFECF0F4)],
+];
+
 class _ChatBackgroundPainter extends CustomPainter {
   _ChatBackgroundPainter(this.id, this.palette, Animation<double> clock)
       : _clock = clock,
@@ -158,14 +192,27 @@ class _ChatBackgroundPainter extends CustomPainter {
         _shapes(canvas, size);
       case 'paper':
         _paper(canvas, size);
+      case 'tg_sky':
+        _tgWallpaper(canvas, size, 0);
+      case 'tg_mint':
+        _tgWallpaper(canvas, size, 1);
+      case 'tg_lilac':
+        _tgWallpaper(canvas, size, 2);
+      case 'tg_sunset':
+        _tgWallpaper(canvas, size, 3);
+      case 'tg_night':
+        _tgWallpaper(canvas, size, 4);
+      case 'tg_grey':
+        _tgWallpaper(canvas, size, 5);
+      // Wallpaper ids saved by older builds keep working.
       case 'tg_blue':
-        _tgGradient(canvas, size, 0);
+        _tgWallpaper(canvas, size, 0);
       case 'tg_green':
-        _tgGradient(canvas, size, 70);
+        _tgWallpaper(canvas, size, 1);
       case 'tg_violet':
-        _tgGradient(canvas, size, 165);
+        _tgWallpaper(canvas, size, 2);
       case 'tg_pink':
-        _tgGradient(canvas, size, 330);
+        _tgWallpaper(canvas, size, 3);
       case 'tg_shapes':
         _tgShapes(canvas, size);
       case 'aurora':
@@ -250,31 +297,134 @@ class _ChatBackgroundPainter extends CustomPainter {
     );
   }
 
-  /// Telegram-style soft gradient: two fading radial washes over the base
-  /// background. [hueShiftDeg] rotates the accent hue so each preset has its
-  /// own classic colour while keeping the palette's saturation and lightness.
-  void _tgGradient(Canvas canvas, Size size, double hueShiftDeg) {
+  /// The six Telegram wallpapers, each a soft gradient with the faint doodle
+  /// pattern of the real app. [index] picks the colour way.
+  void _tgWallpaper(Canvas canvas, Size size, int index) {
     final rect = Offset.zero & size;
-    final a = _shiftHue(palette.accent, hueShiftDeg);
-    final b = _shiftHue(palette.accentSoft, hueShiftDeg);
+    final stops = _tgWallpaperStops[index.clamp(0, _tgWallpaperStops.length - 1)];
     canvas.drawRect(
       rect,
       Paint()
-        ..shader = RadialGradient(
-          center: const Alignment(-0.8, -0.9),
-          radius: 1.3,
-          colors: [a.withValues(alpha: 0.20), a.withValues(alpha: 0)],
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: stops,
+          stops: const [0, 0.55, 1],
         ).createShader(rect),
     );
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..shader = RadialGradient(
-          center: const Alignment(0.9, 0.9),
-          radius: 1.2,
-          colors: [b.withValues(alpha: 0.18), b.withValues(alpha: 0)],
-        ).createShader(rect),
+    // The doodle is a whisper: enough to read as Telegram, never enough to
+    // compete with the messages.
+    final dark = index == 4; // the night wallpaper
+    _tgDoodle(
+      canvas,
+      size,
+      dark ? Colors.white.withValues(alpha: 0.07) : const Color(0xFF27415E).withValues(alpha: 0.06),
     );
+  }
+
+  /// The Telegram doodle pattern: line icons spread over a jittered grid.
+  void _tgDoodle(Canvas canvas, Size size, Color color) {
+    final random = math.Random(4211);
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.3
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    const cell = 88.0;
+    var i = 0;
+    for (var y = -cell; y < size.height + cell; y += cell) {
+      for (var x = -cell; x < size.width + cell; x += cell) {
+        final cx = x + random.nextDouble() * cell * 0.75;
+        final cy = y + random.nextDouble() * cell * 0.75;
+        final scale = 9.0 + random.nextDouble() * 9;
+        canvas.save();
+        canvas.translate(cx, cy);
+        canvas.rotate((random.nextDouble() - 0.5) * 0.7);
+        _tgGlyph(canvas, i % 7, scale, paint);
+        canvas.restore();
+        i++;
+      }
+    }
+  }
+
+  /// One doodle glyph, drawn around the origin at about [s] pixels.
+  void _tgGlyph(Canvas canvas, int kind, double s, Paint paint) {
+    final path = Path();
+    switch (kind) {
+      case 0: // paper plane
+        path
+          ..moveTo(-s, s * 0.25)
+          ..lineTo(s, -s * 0.5)
+          ..lineTo(s * 0.15, s * 0.7)
+          ..lineTo(-s * 0.1, s * 0.2)
+          ..close();
+        break;
+      case 1: // star
+        for (var i = 0; i < 10; i++) {
+          final r = i.isEven ? s : s * 0.45;
+          final a = -math.pi / 2 + i * math.pi / 5;
+          final p = Offset(math.cos(a) * r, math.sin(a) * r);
+          if (i == 0) {
+            path.moveTo(p.dx, p.dy);
+          } else {
+            path.lineTo(p.dx, p.dy);
+          }
+        }
+        path.close();
+        break;
+      case 2: // heart
+        path
+          ..moveTo(0, s * 0.75)
+          ..cubicTo(-s * 1.1, -s * 0.1, -s * 0.45, -s * 0.95, 0, -s * 0.35)
+          ..cubicTo(s * 0.45, -s * 0.95, s * 1.1, -s * 0.1, 0, s * 0.75)
+          ..close();
+        break;
+      case 3: // cloud
+        path
+          ..moveTo(-s * 0.9, s * 0.35)
+          ..quadraticBezierTo(-s * 0.95, -s * 0.25, -s * 0.35, -s * 0.3)
+          ..quadraticBezierTo(-s * 0.1, -s * 0.95, s * 0.35, -s * 0.45)
+          ..quadraticBezierTo(s * 0.95, -s * 0.4, s * 0.9, s * 0.35)
+          ..close();
+        break;
+      case 4: // leaf
+        path
+          ..moveTo(-s * 0.7, s * 0.7)
+          ..quadraticBezierTo(-s * 0.2, -s * 0.8, s * 0.8, -s * 0.75)
+          ..quadraticBezierTo(s * 0.4, s * 0.5, -s * 0.7, s * 0.7)
+          ..moveTo(-s * 0.55, s * 0.55)
+          ..lineTo(s * 0.45, -s * 0.45);
+        break;
+      case 5: // chat bubble
+        path
+          ..addRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromCenter(center: Offset.zero, width: s * 1.8, height: s * 1.3),
+              Radius.circular(s * 0.45),
+            ),
+          )
+          ..moveTo(-s * 0.4, s * 0.65)
+          ..lineTo(-s * 0.15, s * 1.0)
+          ..lineTo(s * 0.15, s * 0.65);
+        break;
+      default: // music note
+        path
+          ..moveTo(s * 0.1, s * 0.7)
+          ..lineTo(s * 0.1, -s * 0.8)
+          ..lineTo(s * 0.8, -s * 0.55)
+          ..lineTo(s * 0.8, -s * 0.1);
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset(-s * 0.1, s * 0.75), width: s * 0.7, height: s * 0.55),
+          paint,
+        );
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset(s * 0.6, s * 0.35), width: s * 0.7, height: s * 0.55),
+          paint,
+        );
+        break;
+    }
+    canvas.drawPath(path, paint);
   }
 
   /// Faded Telegram geometry: a few soft circles and rounded squares.
@@ -297,15 +447,6 @@ class _ChatBackgroundPainter extends CustomPainter {
         );
       }
     }
-  }
-
-  /// Returns [color] with its hue rotated by [deg] degrees (0..360). Saturation
-  /// and lightness are kept, so the result still fits the theme.
-  static Color _shiftHue(Color color, double deg) {
-    if (deg == 0) return color;
-    final hsv = HSVColor.fromColor(color);
-    final h = (hsv.hue + deg) % 360;
-    return hsv.withHue(h).toColor();
   }
 
   // Matrix rain: each column has a bright head and a short dim tail.

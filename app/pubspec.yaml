@@ -1,5 +1,5 @@
 name: local_chat
-description: Local network end-to-end encrypted chat client for a WebSocket host.
+description: L Chat — local network end-to-end encrypted chat client for a WebSocket host.
 publish_to: 'none'
 version: 1.1.0+2
 
@@ -31,6 +31,10 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    # The 50 bundled avatars (av_01.png .. av_50.png), rendered from DiceBear
+    # once by scripts/avatars/generate-avatars.js and committed as PNGs.
+    - assets/avatars/
   fonts:
     - family: JetBrainsMono
       fonts:

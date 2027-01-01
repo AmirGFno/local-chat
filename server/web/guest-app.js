@@ -29,7 +29,7 @@
         lobbyFinished: 'تمام‌شده', lobbyCancelled: 'لغو‌شده'
       }
     : {
-        title: 'Local chat — guest', name: 'Your name', enter: 'Enter', rooms: 'Rooms', refresh: 'Refresh',
+        title: 'L Chat — guest', name: 'Your name', enter: 'Enter', rooms: 'Rooms', refresh: 'Refresh',
         newRoom: 'New room name', create: 'Create room', join: 'Join', leave: 'Leave room',
         send: 'Send', type: 'Write a message', connecting: 'Connecting…', offline: 'Disconnected',
         reconnect: 'Reconnect', noRooms: 'No rooms yet. Create one.', waitingKey: 'Waiting for the room key…',
@@ -133,6 +133,27 @@
     return null;
   }
 
+  // ---------------------------------------------------------------- avatars
+  // The 50 bundled avatars are served from /avatars/av_XX.png by the host.
+  // Anything else (null, an old id, a hand-made value) draws nothing and the
+  // message falls back to the plain name, so a bad id can never break the page.
+  var AVATAR_ID = /^av_(0[1-9]|[1-4][0-9]|50)$/;
+  function validAvatarId(id) {
+    return typeof id === 'string' && AVATAR_ID.test(id) ? id : null;
+  }
+  function avatarImg(id, cls) {
+    if (!id) return null;
+    var img = el('img', cls || 'avatar');
+    img.src = '/avatars/' + id + '.png';
+    img.alt = '';
+    img.decoding = 'async';
+    img.loading = 'lazy';
+    // No picture (for example the Dart host that does not serve them): hide it,
+    // the name and the coloured dot still identify the sender.
+    img.onerror = function () { img.hidden = true; };
+    return img;
+  }
+
   // ---------------------------------------------------------------- DOM helpers
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -220,7 +241,13 @@
     items.forEach(function (it) {
       if (it.kind === 'notice') { list.appendChild(el('li', 'notice', it.text)); return; }
       var li = el('li', 'msg ' + (it.senderId === me ? 'mine' : 'other'));
-      if (it.senderId !== me) li.appendChild(el('div', 'who', it.senderName));
+      if (it.senderId !== me) {
+        var who = el('div', 'who');
+        var pic = avatarImg(it.avatarId, 'who-avatar');
+        if (pic) who.appendChild(pic);
+        who.appendChild(document.createTextNode(it.senderName));
+        li.appendChild(who);
+      }
       var body = it.state === 'ok' ? it.text
         : it.state === 'file' ? T.file
         : it.state === 'pending' ? '…'
@@ -556,7 +583,8 @@
     var senderName = (members.get(h.senderId) || {}).name || h.senderName || '';
     var it = {
       id: h.id, senderId: h.senderId, senderName: senderName, timestamp: h.timestamp,
-      iv: h.iv, ciphertext: h.ciphertext, mac: h.mac, kind: 'msg', state: 'pending', text: ''
+      iv: h.iv, ciphertext: h.ciphertext, mac: h.mac, kind: 'msg', state: 'pending', text: '',
+      avatarId: validAvatarId(h.avatarId || (members.get(h.senderId) || {}).avatarId)
     };
     // Rooms without end-to-end encryption carry plain text.
     if (typeof h.text === 'string' && h.encrypted === false) {

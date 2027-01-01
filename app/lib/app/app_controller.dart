@@ -148,7 +148,7 @@ class AppController extends ChangeNotifier {
       case 'glass':
         return 'aurora';
       case 'telegram':
-        return 'tg_blue';
+        return 'tg_sky';
       default:
         return 'dots';
     }

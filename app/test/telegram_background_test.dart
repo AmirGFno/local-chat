@@ -1,15 +1,27 @@
 // Telegram preset backgrounds: the six classic styles, all static (no
 // animation) and tied to the Telegram theme, without touching other themes.
 import 'package:flutter_test/flutter_test.dart';
+import 'package:local_chat/app/app_controller.dart';
 import 'package:local_chat/theme/palette.dart';
 import 'package:local_chat/widgets/chat_backgrounds.dart';
 
 void main() {
-  test('telegram theme offers the six Telegram preset backgrounds', () {
+  test('telegram theme offers the classic Telegram wallpapers', () {
     expect(
       backgroundsFor('telegram'),
-      ['tg_blue', 'tg_green', 'tg_violet', 'tg_pink', 'tg_shapes', 'tg_plain'],
+      ['tg_sky', 'tg_mint', 'tg_lilac', 'tg_sunset', 'tg_night', 'tg_grey', 'tg_plain'],
     );
+    // The default is a real Telegram wallpaper, not a leftover image.
+    expect(AppController.defaultChatBackground('telegram'), 'tg_sky');
+  });
+
+  test('every background id has a readable label, never a raw key', () {
+    for (final id in [...kTelegramBackgrounds, 'aurora', 'matrix', 'dots', 'paper', 'tg_blue']) {
+      final label = backgroundLabel(id);
+      expect(label.startsWith('bg_'), isFalse, reason: id);
+      expect(label.trim(), isNotEmpty, reason: id);
+    }
+    expect(backgroundLabel('tg_sky'), isNot('tg_sky'));
   });
 
   test('telegram presets are static, not animated', () {

@@ -1235,6 +1235,22 @@ test('guest page: a missing page answers 503 and the chat keeps working', async 
   }
 });
 
+test('guest page: the bundled avatars are served, anything else is 404', async () => {
+  const res = await fetch(`http://127.0.0.1:${PORT}/avatars/av_01.png`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'image/png');
+  const bytes = Buffer.from(await res.arrayBuffer());
+  // A real PNG signature, not an HTML error page.
+  assert.deepEqual([...bytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+  assert.ok(bytes.length > 1000);
+  // Only bundled ids are served.
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/avatars/av_51.png`)).status, 404);
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/avatars/..%2Fguest.html`)).status, 404);
+  // The security policy now allows the page's own avatar images.
+  const page = await fetch(`http://127.0.0.1:${PORT}/`);
+  assert.match(page.headers.get('content-security-policy'), /img-src 'self'/);
+});
+
 test('guest page: the committed guest.html and the Dart copy match the sources', () => {
   const html = buildGuestPage();
   const served = fs.readFileSync(path.join(__dirname, '..', 'web', 'guest.html'), 'utf8');

@@ -14,6 +14,10 @@ class S {
     _language = lang == 'en' ? 'en' : 'fa';
   }
 
+  /// True when a key has a translation (used for fallbacks such as
+  /// background labels, so a raw key like `bg_aurora` is never shown).
+  static bool has(String key) => _table.containsKey(key);
+
   static String t(String key, [Map<String, String> args = const {}]) {
     final entry = _table[key];
     var text = entry == null ? key : (entry[_language] ?? entry['en'] ?? key);
@@ -24,13 +28,17 @@ class S {
   }
 
   static const Map<String, Map<String, String>> _table = {
-    'appTitle': {'fa': 'چت محلی', 'en': 'Local Chat'},
+    'appTitle': {'fa': 'L Chat', 'en': 'L Chat'},
     'setupTitle': {'fa': 'راه‌اندازی اولیه', 'en': 'First-time setup'},
     'setupIntro': {
       'fa': 'آدرس سرور، نام نمایشی و ظاهر برنامه را انتخاب کنید. بعد از اتصال موفق ذخیره می‌شوند.',
       'en': 'Choose the server address, display name and appearance. They are saved after a successful connection.',
     },
     'settingsTitle': {'fa': 'تنظیمات', 'en': 'Settings'},
+    'connectionSection': {'fa': 'اتصال', 'en': 'Connection'},
+    'hostSection': {'fa': 'میزبانی روی این دستگاه', 'en': 'Host on this device'},
+    'deviceSection': {'fa': 'دستگاه‌ها', 'en': 'Devices'},
+    'backupSection': {'fa': 'پشتیبان‌گیری', 'en': 'Backup'},
     'hostLabel': {'fa': 'آدرس هاست', 'en': 'Host address'},
     'nameLabel': {'fa': 'نام نمایشی', 'en': 'Display name'},
     'themeLabel': {'fa': 'تم', 'en': 'Theme'},
@@ -426,6 +434,13 @@ class S {
     'bg_shapes': {'fa': 'اشکال محو', 'en': 'Faded shapes'},
     'bg_paper': {'fa': 'بافت کاغذی', 'en': 'Paper texture'},
     'bg_plain': {'fa': 'ساده', 'en': 'Plain'},
+    'bg_aurora': {'fa': 'شفق قطبی (شیشه‌ای)', 'en': 'Aurora'},
+    'bg_tg_sky': {'fa': 'تلگرام: آسمان آبی', 'en': 'Telegram sky blue'},
+    'bg_tg_mint': {'fa': 'تلگرام: نعنایی', 'en': 'Telegram mint'},
+    'bg_tg_lilac': {'fa': 'تلگرام: یاسی', 'en': 'Telegram lilac'},
+    'bg_tg_sunset': {'fa': 'تلگرام: غروب', 'en': 'Telegram sunset'},
+    'bg_tg_night': {'fa': 'تلگرام: شب آبی', 'en': 'Telegram night'},
+    'bg_tg_grey': {'fa': 'تلگرام: خاکستری روشن', 'en': 'Telegram light grey'},
     'ownerBadge': {'fa': 'مالک', 'en': 'Owner'},
     'leaveRoomTitle': {'fa': 'روم حذف شود یا باز بماند؟', 'en': 'Delete the room or keep it open?'},
     'leaveRoomBody': {

@@ -149,6 +149,18 @@ const GUEST_BLOCKED_TYPES = new Set([
 // A missing build must never stop the server: the WebSocket protocol (the app
 // and every other client) works without it, and only the browser page is
 // unavailable, answered with a 503 page that says how to build it.
+// The bundled avatars (web/avatars/av_XX.png) served to the guest page.
+const AVATAR_FILE = /^av_(0[1-9]|[1-4][0-9]|50)\.png$/;
+function loadAvatar(name) {
+  if (!AVATAR_FILE.test(name)) return null;
+  try {
+    return fs.readFileSync(path.join(__dirname, 'web', 'avatars', name));
+  } catch (err) {
+    // No avatars in this copy: the page falls back to names only.
+    return null;
+  }
+}
+
 function loadGuestPage() {
   try {
     return fs.readFileSync(path.join(__dirname, 'web', 'guest.html'), 'utf8');
@@ -165,7 +177,7 @@ function loadGuestPage() {
 const GUEST_PAGE_MISSING_HTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Local chat — guest page unavailable</title>
+<title>L Chat — guest page unavailable</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 0; padding: 32px; background: #eef1fe; color: #101828; }
   main { max-width: 520px; margin: 0 auto; background: #fff; border-radius: 14px; padding: 20px 22px; }
@@ -186,7 +198,7 @@ const GUEST_PAGE_HEADERS = {
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
   'Content-Security-Policy':
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'none'; base-uri 'none'; form-action 'none'",
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self'; base-uri 'none'; form-action 'none'",
 };
 
 function createChatServer({
@@ -241,6 +253,20 @@ function createChatServer({
 
   function onHttpRequest(req, res) {
     const route = (req.url || '/').split('?')[0];
+    if (req.method === 'GET' && route.startsWith('/avatars/')) {
+      const png = loadAvatar(route.slice('/avatars/'.length));
+      if (png == null) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('Not found');
+      }
+      res.writeHead(200, {
+        'Content-Type': 'image/png',
+        // Avatars never change for an id, so they can be cached hard.
+        'Cache-Control': 'public, max-age=86400',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      return res.end(png);
+    }
     if (req.method === 'GET' && (route === '/' || route === '/guest')) {
       if (guestPage == null) {
         // The server itself is healthy: only the browser page is missing.

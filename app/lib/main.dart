@@ -25,7 +25,7 @@ Future<void> main() async {
       size: Size(1000, 700),
       minimumSize: Size(360, 520),
       center: true,
-      title: 'Local chat',
+      title: 'L Chat',
       titleBarStyle: TitleBarStyle.hidden,
     );
     await windowManager.waitUntilReadyToShow(options, () async {

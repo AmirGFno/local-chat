@@ -13,6 +13,19 @@ void main() {
     expect(glass.backgroundGradient!.length, greaterThanOrEqualTo(2));
   });
 
+  test('glass panels are translucent, and overlays can be made opaque', () {
+    final glass = Palette.glass;
+    // A frosted panel needs light through it (the blur does the rest).
+    expect(glass.surface.a, lessThan(1.0));
+    expect(glass.card.a, lessThan(1.0));
+    // Dialogs, menus and dropdowns use the opaque blend instead.
+    expect(glass.solidCard.a, 1.0);
+    expect(glass.solidSurface.a, 1.0);
+    // Own bubbles are iOS blue with white text.
+    expect(glass.bubbleMineText, isNotNull);
+    expect(glass.bubbleText(true), glass.bubbleMineText!);
+  });
+
   test('other palettes stay solid with no gradient', () {
     for (final id in ['hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight', 'telegram']) {
       final p = Palette.of(id);

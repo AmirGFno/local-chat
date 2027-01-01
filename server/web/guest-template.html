@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#9bb8ff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#10131c" media="(prefers-color-scheme: dark)">
-<title>Local chat — guest</title>
+<title>L Chat — guest</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -222,7 +222,9 @@
     box-shadow: 0 8px 20px rgba(79, 70, 229, 0.28);
   }
   .msg.other { border-bottom-left-radius: 6px; }
-  .who { font-size: 11.5px; color: var(--accent); font-weight: 700; margin-bottom: 2px; }
+  .who { font-size: 11.5px; color: var(--accent); font-weight: 700; margin-bottom: 2px; display: flex; align-items: center; gap: 6px; }
+  /* The sender's bundled avatar; hidden when the host has no picture for it. */
+  .who-avatar { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; flex: 0 0 auto; }
   .body { white-space: pre-wrap; word-break: break-word; line-height: 1.45; font-size: 14.5px; }
   .msg.mine .time { color: rgba(255, 255, 255, 0.82); }
   .time { font-size: 10.5px; color: var(--muted); margin-top: 2px; text-align: end; }

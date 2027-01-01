@@ -449,4 +449,47 @@ print("Release signing applied.")
 PY
 fi
 
+# Display name only: the applicationId, package name and internal project name
+# stay as they are, so updates and deep links keep working.
+DISPLAY_NAME="L Chat"
+
+if [ -d android ]; then
+  echo "[generate_platforms] Setting the Android app label to $DISPLAY_NAME ..."
+  DISPLAY_NAME="$DISPLAY_NAME" python3 - <<'LABELPY'
+import os, pathlib, re
+name = os.environ["DISPLAY_NAME"]
+manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+text = manifest.read_text(encoding="utf-8")
+# The launcher label lives on <application>; replace whatever the template wrote.
+if re.search(r'android:label="[^"]*"', text):
+    text = re.sub(r'android:label="[^"]*"', f'android:label="{name}"', text, count=1)
+else:
+    text = text.replace("<application", f'<application\n        android:label="{name}"', 1)
+manifest.write_text(text, encoding="utf-8")
+print("Android label set.")
+LABELPY
+fi
+
+if [ -d windows ]; then
+  echo "[generate_platforms] Setting the Windows window title to $DISPLAY_NAME ..."
+  DISPLAY_NAME="$DISPLAY_NAME" python3 - <<'WINPY'
+import os, pathlib, re
+name = os.environ["DISPLAY_NAME"]
+# runner/main.cpp creates the window: window.Create(L"local_chat", origin, size).
+main_cpp = pathlib.Path("windows/runner/main.cpp")
+if main_cpp.exists():
+    text = main_cpp.read_text(encoding="utf-8")
+    text = re.sub(r'window\.Create\(L"[^"]*"', 'window.Create(L"%s"' % name, text, count=1)
+    main_cpp.write_text(text, encoding="utf-8")
+# Runner.rc holds the metadata Windows shows for the exe.
+rc = pathlib.Path("windows/runner/Runner.rc")
+if rc.exists():
+    text = rc.read_text(encoding="utf-8")
+    text = re.sub(r'(VALUE "FileDescription", ")[^"]*(")', '\\g<1>' + name + '\\g<2>', text)
+    text = re.sub(r'(VALUE "ProductName", ")[^"]*(")', '\\g<1>' + name + '\\g<2>', text)
+    rc.write_text(text, encoding="utf-8")
+print("Windows title set.")
+WINPY
+fi
+
 echo "[generate_platforms] Done."
