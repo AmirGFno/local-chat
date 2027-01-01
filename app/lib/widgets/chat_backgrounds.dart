@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:ui' show HSV;
 
 import 'package:flutter/material.dart';
 
@@ -19,6 +20,11 @@ const List<String> kGlassBackgrounds = ['plain', 'dots', 'shapes'];
 /// Light neon: thin cyan and violet line patterns on cream.
 const List<String> kNeonLightBackgrounds = ['circuit', 'grid', 'dots', 'plain'];
 
+/// Telegram: the classic soft gradient wallpapers plus faded geometry and a
+/// plain colour. All presets are static (no animation) and draw with the
+/// palette colours, so they stay in harmony with the active theme.
+const List<String> kTelegramBackgrounds = ['tg_blue', 'tg_green', 'tg_violet', 'tg_pink', 'tg_shapes', 'tg_plain'];
+
 /// Background choices for a theme.
 List<String> backgroundsFor(String theme) {
   switch (theme) {
@@ -34,6 +40,8 @@ List<String> backgroundsFor(String theme) {
       return kNeonLightBackgrounds;
     case 'glass':
       return kGlassBackgrounds;
+    case 'telegram':
+      return kTelegramBackgrounds;
     default:
       return kCleanBackgrounds;
   }
@@ -149,9 +157,77 @@ class _ChatBackgroundPainter extends CustomPainter {
         _shapes(canvas, size);
       case 'paper':
         _paper(canvas, size);
+      case 'tg_blue':
+        _tgGradient(canvas, size, 0);
+      case 'tg_green':
+        _tgGradient(canvas, size, 70);
+      case 'tg_violet':
+        _tgGradient(canvas, size, 165);
+      case 'tg_pink':
+        _tgGradient(canvas, size, 330);
+      case 'tg_shapes':
+        _tgShapes(canvas, size);
       default:
         break; // plain
     }
+  }
+
+  /// Telegram-style soft gradient: two fading radial washes over the base
+  /// background. [hueShiftDeg] rotates the accent hue so each preset has its
+  /// own classic colour while keeping the palette's saturation and lightness.
+  void _tgGradient(Canvas canvas, Size size, double hueShiftDeg) {
+    final rect = Offset.zero & size;
+    final a = _shiftHue(palette.accent, hueShiftDeg);
+    final b = _shiftHue(palette.accentSoft, hueShiftDeg);
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(-0.8, -0.9),
+          radius: 1.3,
+          colors: [a.withValues(alpha: 0.20), a.withValues(alpha: 0)],
+        ).createShader(rect),
+    );
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(0.9, 0.9),
+          radius: 1.2,
+          colors: [b.withValues(alpha: 0.18), b.withValues(alpha: 0)],
+        ).createShader(rect),
+    );
+  }
+
+  /// Faded Telegram geometry: a few soft circles and rounded squares.
+  void _tgShapes(Canvas canvas, Size size) {
+    final r = Random(91);
+    final paint = Paint()..color = palette.accent.withValues(alpha: 0.07);
+    final paintSoft = Paint()..color = palette.accentSoft.withValues(alpha: 0.10);
+    for (var i = 0; i < 7; i++) {
+      final center = Offset(r.nextDouble() * size.width, r.nextDouble() * size.height);
+      final radius = 50.0 + r.nextDouble() * 130;
+      if (i.isEven) {
+        canvas.drawCircle(center, radius, paint);
+      } else {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(center: center, width: radius * 1.7, height: radius * 1.2),
+            const Radius.circular(28),
+          ),
+          paintSoft,
+        );
+      }
+    }
+  }
+
+  /// Returns [color] with its hue rotated by [deg] degrees (0..360). Saturation
+  /// and lightness are kept, so the result still fits the theme.
+  static Color _shiftHue(Color color, double deg) {
+    if (deg == 0) return color;
+    final hsv = HSV.fromColor(color);
+    final h = (hsv.hue + deg) % 360;
+    return HSV.fromColor(color).withHsv(h, hsv.saturation, hsv.value).toColor();
   }
 
   // Matrix rain: each column has a bright head and a short dim tail.
