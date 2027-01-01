@@ -16,7 +16,8 @@ class SavedPrefs {
   final String? host;
   final String? name;
 
-  /// 'hacker', 'clean', 'bluepink', 'mono', 'normaldark' or 'neonlight'.
+  /// 'hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight',
+  /// 'glass' or 'telegram'.
   final String theme;
 
   /// 'fa' or 'en'.
@@ -32,7 +33,7 @@ class SettingsStore {
 
   /// Older builds saved the purple theme as 'purple'; it is now 'bluepink'.
   static String _migrateTheme(String? saved) {
-    const known = {'hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight', 'glass'};
+    const known = {'hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight', 'glass', 'telegram'};
     if (saved == 'purple') return 'bluepink';
     return saved != null && known.contains(saved) ? saved : 'clean';
   }

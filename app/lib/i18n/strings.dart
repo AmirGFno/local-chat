@@ -42,6 +42,13 @@ class S {
     'themeNeonLight': {'fa': 'نئون روشن', 'en': 'Neon Light'},
     'themeGlass': {'fa': 'شیشه‌ای', 'en': 'Glass'},
     'themeNormalDark': {'fa': 'تیره', 'en': 'Dark'},
+    'themeTelegram': {'fa': 'تلگرام', 'en': 'Telegram'},
+    'bg_tg_blue': {'fa': 'گرادیان آبی تلگرام', 'en': 'Telegram blue'},
+    'bg_tg_green': {'fa': 'گرادیان سبز تلگرام', 'en': 'Telegram green'},
+    'bg_tg_violet': {'fa': 'گرادیان بنفش تلگرام', 'en': 'Telegram violet'},
+    'bg_tg_pink': {'fa': 'گرادیان صورتی/گرم', 'en': 'Telegram warm pink'},
+    'bg_tg_shapes': {'fa': 'اشکال هندسی محو', 'en': 'Faded geometry'},
+    'bg_tg_plain': {'fa': 'پس‌زمینه ساده', 'en': 'Plain'},
     'confirmSendFileTitle': {'fa': 'ارسال فایل', 'en': 'Send file'},
     'confirmSendFileBody': {
       'fa': '«{name}» ({size}) رمزنگاری سرتاسری و ارسال می‌شود. ادامه می‌دهید؟',

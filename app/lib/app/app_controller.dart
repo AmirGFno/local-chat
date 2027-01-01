@@ -55,7 +55,8 @@ class AppController extends ChangeNotifier {
   String? host;
   String? name;
 
-  /// One of 'hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight'.
+  /// One of 'hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight',
+  /// 'glass' or 'telegram'.
   String theme = 'clean';
   String language = 'fa';
 
@@ -115,6 +116,8 @@ class AppController extends ChangeNotifier {
         return 'circuit';
       case 'glass':
         return 'plain';
+      case 'telegram':
+        return 'tg_blue';
       default:
         return 'dots';
     }
@@ -131,7 +134,7 @@ class AppController extends ChangeNotifier {
     font = await _store.loadFont();
     saveFilesLocally = await _store.loadSaveFilesLocally();
     userCode = await _store.loadOrCreateUserCode();
-    for (final t in const ['hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight']) {
+    for (final t in const ['hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight', 'glass', 'telegram']) {
       final bg = await _store.loadChatBackground(t);
       if (bg != null) chatBackgrounds[t] = bg;
     }

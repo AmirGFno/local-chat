@@ -24,6 +24,9 @@ class Palette {
     required this.glow,
     required this.scrim,
     required this.onScrim,
+    this.bubbleMineText,
+    this.bubbleCorners = false,
+    this.showTicks = false,
     this.backgroundGradient,
     this.blur = 0.0,
   });
@@ -90,11 +93,45 @@ class Palette {
   final Color scrim;
   final Color onScrim;
 
+  /// Colour of the text inside own bubbles. Null means [text] (the default for
+  /// every theme except Telegram, whose blue bubble needs white text).
+  final Color? bubbleMineText;
+
+  /// Telegram-style asymmetric bubble corners: one corner is sharper on the
+  /// sender side. False keeps the plain round corners of the other themes.
+  final bool bubbleCorners;
+
+  /// Show read receipts (double checks) on own sent messages, like Telegram.
+  final bool showTicks;
+
   /// Screen background gradient (glass). Null means a plain [bg] colour.
   final List<Color>? backgroundGradient;
 
   /// Blur radius for frosted panels. 0 means no blur (solid panels).
   final double blur;
+
+  /// Corner radius of message bubbles. Telegram uses asymmetric corners (one
+  /// sharp corner on the sender side); every other theme keeps the plain round
+  /// shape it had before.
+  BorderRadiusGeometry bubbleRadius(bool mine) {
+    if (!bubbleCorners) return BorderRadius.circular(14);
+    return mine
+        ? const BorderRadius.only(
+            topLeft: Radius.circular(14),
+            topRight: Radius.circular(14),
+            bottomLeft: Radius.circular(14),
+            bottomRight: Radius.circular(4),
+          )
+        : const BorderRadius.only(
+            topLeft: Radius.circular(14),
+            topRight: Radius.circular(14),
+            bottomLeft: Radius.circular(4),
+            bottomRight: Radius.circular(14),
+          );
+  }
+
+  /// Text colour used inside own bubbles.
+  Color bubbleText(bool mine) => mine ? (bubbleMineText ?? text) : text;
 
   /// Frosted glass: a soft gradient behind everything and blurred, translucent
   /// panels (real BackdropFilter). Text stays dark for contrast on the light glass.
@@ -206,6 +243,33 @@ class Palette {
     onScrim: Color(0xFFFFFFFF),
   );
 
+  /// Telegram look: the familiar blue accent on a soft light-grey chat
+  /// background, white cards, blue own-bubbles with white text and white
+  /// other-bubbles. Flat (no blur) and with Telegram-style asymmetric bubble
+  /// corners and read receipts.
+  static const telegram = Palette(
+    dark: false,
+    fontFamily: null,
+    bg: Color(0xFFE7EBF0),
+    surface: Color(0xFFFFFFFF),
+    card: Color(0xFFFFFFFF),
+    border: Color(0xFFD8DEE6),
+    accent: Color(0xFF2AABEE),
+    accentSoft: Color(0xFF229ED9),
+    text: Color(0xFF1B2530),
+    textMuted: Color(0xFF7C8A99),
+    bubbleMine: Color(0xFF2AABEE),
+    bubbleOther: Color(0xFFFFFFFF),
+    danger: Color(0xFFE5484D),
+    onAccent: Color(0xFFFFFFFF),
+    glow: Color(0x332AABEE),
+    scrim: Color(0x8A1B2530),
+    onScrim: Color(0xFFFFFFFF),
+    bubbleMineText: Color(0xFFFFFFFF),
+    bubbleCorners: true,
+    showTicks: true,
+  );
+
   static Palette of(String theme) {
     switch (theme) {
       case 'hacker':
@@ -220,6 +284,8 @@ class Palette {
         return neonLight;
       case 'glass':
         return glass;
+      case 'telegram':
+        return telegram;
       default:
         return clean;
     }

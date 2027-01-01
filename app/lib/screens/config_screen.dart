@@ -372,6 +372,7 @@ class _ThemePicker extends StatelessWidget {
     ('normaldark', Icons.dark_mode_outlined, 'themeNormalDark'),
     ('neonlight', Icons.light_mode_outlined, 'themeNeonLight'),
     ('glass', Icons.blur_on, 'themeGlass'),
+    ('telegram', Icons.chat_bubble_outline, 'themeTelegram'),
   ];
 
   @override
