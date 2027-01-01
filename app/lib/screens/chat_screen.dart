@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
@@ -21,6 +22,7 @@ import '../theme/identity.dart';
 import '../theme/palette.dart';
 import 'chat_room_menus.dart';
 import 'games_sheet.dart';
+import 'media_player_screen.dart';
 import '../widgets/chat_backgrounds.dart';
 import '../widgets/glass.dart';
 import '../widgets/linked_text.dart';
@@ -84,6 +86,7 @@ class _ChatScreenState extends State<ChatScreen> {
       saveFilesLocally: () => app.saveFilesLocally,
       avatarId: app.avatarId,
       password: widget.password,
+      outbox: app.outbox,
     );
     _lobbies = GameLobbyController(ws: app.ws, roomId: widget.roomId);
     _room.onRead = (at) => app.markRoomRead(widget.roomId, at);
@@ -415,6 +418,82 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  /// The waiting messages: retry them all, or drop one. They are saved encrypted
+  /// on this device and leave by themselves once the host is back.
+  void _showQueued() {
+    final p = AppScope.read(context).palette;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListenableBuilder(
+          listenable: _room,
+          builder: (inner, _) {
+            final queued = _room.queued;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        S.t('queuedTitle'),
+                        style: TextStyle(color: p.text, fontSize: 15, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        S.t('queuedHint'),
+                        style: TextStyle(color: p.textMuted, fontSize: 11.5),
+                      ),
+                      if (queued.isNotEmpty)
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: TextButton(
+                            onPressed: () => _room.retryQueued(),
+                            child: Text(S.t('queuedRetry')),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (queued.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(S.t('queuedEmpty'), style: TextStyle(color: p.textMuted)),
+                  )
+                else
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final item in queued)
+                          ListTile(
+                            dense: true,
+                            leading: Icon(Icons.cloud_off, color: p.textMuted, size: 18),
+                            title: Text(
+                              item.text ?? S.t('cannotDecrypt'),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: IconButton(
+                              tooltip: S.t('queuedDelete'),
+                              icon: Icon(Icons.delete_outline, color: p.danger, size: 18),
+                              onPressed: () => _room.deleteQueued(item.id),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   /// The pinned messages of this room, newest first. Tapping one jumps to it.
   void _showPinned() {
     final p = AppScope.read(context).palette;
@@ -586,7 +665,23 @@ class _ChatScreenState extends State<ChatScreen> {
                         m.isOwner ? Icons.workspace_premium_outlined : Icons.person_outline,
                         color: m.isOwner ? p.accent : p.textMuted,
                       ),
-                      title: Text(m.name.isEmpty ? '…' : m.name),
+                      title: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              m.name.isEmpty ? '…' : m.name,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (m.isGuest) ...[
+                            const SizedBox(width: 6),
+                            Tooltip(
+                              message: S.t('guestBadge'),
+                              child: Icon(Icons.public, size: 13, color: p.textMuted),
+                            ),
+                          ],
+                        ],
+                      ),
                       subtitle: Text(
                         [
                           m.isOwner ? S.t('ownerBadge') : S.t('memberOnline'),
@@ -1160,6 +1255,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
   static bool _isImage(FileRef f) => f.mime.startsWith('image/') || kImageExtensions.contains(f.extension);
 
+  static bool _isAudio(FileRef f) => f.mime.startsWith('audio/') || kAudioExtensions.contains(f.extension);
+
+  static bool _isVideo(FileRef f) => f.mime.startsWith('video/') || kVideoExtensions.contains(f.extension);
+
   static bool _isText(FileRef f) => f.mime.startsWith('text/') || kTextExtensions.contains(f.extension);
 
   Future<void> _saveFile(FileRef file) async {
@@ -1266,8 +1365,39 @@ class _ChatScreenState extends State<ChatScreen> {
   void _openFileFromBubble(FileRef file) {
     if (_isImage(file)) {
       _openLightbox(file);
+    } else if (_isAudio(file) || _isVideo(file)) {
+      _playMedia(file);
     } else {
       _preview(file);
+    }
+  }
+
+  /// Audio and video play inside the app: the decrypted bytes go to the temp
+  /// cache for as long as the player is open, then they are deleted.
+  Future<void> _playMedia(FileRef file) async {
+    try {
+      final dir = await getTemporaryDirectory();
+      final safeName = file.name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final path = p.join(
+        dir.path,
+        'play_${DateTime.now().millisecondsSinceEpoch}_$safeName',
+      );
+      await File(path).writeAsBytes(file.bytes, flush: true);
+      if (!mounted) {
+        await File(path).delete();
+        return;
+      }
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => MediaPlayerScreen(
+            path: path,
+            title: file.name,
+            isVideo: _isVideo(file),
+          ),
+        ),
+      );
+    } catch (_) {
+      _snack(S.t('mediaFailed'));
     }
   }
 
@@ -1389,6 +1519,7 @@ class _ChatScreenState extends State<ChatScreen> {
               palette: p,
               typingName: _room.typingName,
               queuedCount: _room.queuedCount,
+              onQueuedTap: _showQueued,
               onCloseReply: () => setState(() => _replyTo = null),
               onTyping: _notifyTyping,
             ),
@@ -1665,6 +1796,7 @@ class _Composer extends StatelessWidget {
     this.typingName,
     this.onTyping,
     this.queuedCount = 0,
+    this.onQueuedTap,
   });
 
   final bool busy;
@@ -1689,6 +1821,9 @@ class _Composer extends StatelessWidget {
 
   /// Own messages waiting for the connection (offline outbox).
   final int queuedCount;
+
+  /// Opens the list of waiting messages (retry one, retry all, delete one).
+  final VoidCallback? onQueuedTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1718,19 +1853,27 @@ class _Composer extends StatelessWidget {
               if (queuedCount > 0)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6, left: 4),
-                  child: Row(
-                    children: [
-                      Icon(Icons.cloud_off, size: 14, color: p.textMuted),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          S.t('queuedCount', {'n': localDigits('$queuedCount')}),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: p.textMuted, fontSize: 12),
+                  child: InkWell(
+                    onTap: onQueuedTap,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Row(
+                      children: [
+                        Icon(Icons.cloud_off, size: 14, color: p.textMuted),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            S.t('queuedCount', {'n': localDigits('$queuedCount')}),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: p.textMuted, fontSize: 12),
+                          ),
                         ),
-                      ),
-                    ],
+                        if (onQueuedTap != null) ...[
+                          const SizedBox(width: 6),
+                          Icon(Icons.expand_less, size: 14, color: p.textMuted),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               if (typingName != null)
@@ -2059,10 +2202,29 @@ class _Bubble extends StatelessWidget {
                   mine ? S.t('you') : item.senderName,
                   style: TextStyle(color: p.accent, fontWeight: FontWeight.bold, fontSize: 12),
                 ),
+                // The owner and a guest get two different badges.
+                if (item.senderOwner) ...[
+                  const SizedBox(width: 4),
+                  Tooltip(
+                    message: S.t('ownerBadge'),
+                    child: Icon(Icons.workspace_premium_outlined, size: 12, color: p.accent),
+                  ),
+                ],
+                if (item.senderGuest) ...[
+                  const SizedBox(width: 4),
+                  Tooltip(
+                    message: S.t('guestBadge'),
+                    child: Icon(Icons.public, size: 12, color: p.textMuted),
+                  ),
+                ],
                 const SizedBox(width: 6),
                 Tooltip(
-                  message: S.t('encrypted'),
-                  child: Icon(Icons.lock_outline, size: 12, color: p.textMuted),
+                  message: item.encrypted ? S.t('encrypted') : S.t('roomEncryptionOff'),
+                  child: Icon(
+                    item.encrypted ? Icons.lock_outline : Icons.lock_open,
+                    size: 12,
+                    color: p.textMuted,
+                  ),
                 ),
                 if (item.edited) ...[const SizedBox(width: 4), Icon(Icons.edit_note, size: 11, color: p.textMuted)],
               ],

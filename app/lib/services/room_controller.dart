@@ -14,6 +14,7 @@ import 'file_crypto.dart';
 import 'clock_sync.dart';
 import 'local_store.dart';
 import 'notifications.dart';
+import 'outbox_store.dart';
 import 'ws_service.dart';
 
 /// Whether this device has the room key yet.
@@ -52,6 +53,7 @@ class RoomMember {
     this.userCode,
     this.avatarId,
     this.colorIndex = 0,
+    this.isGuest = false,
   });
 
   factory RoomMember.fromJson(Map<String, dynamic> json) {
@@ -63,6 +65,7 @@ class RoomMember {
       userCode: json['userCode'] as String?,
       avatarId: json['avatarId'] as String?,
       colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
+      isGuest: json['isGuest'] == true,
     );
   }
 
@@ -76,6 +79,9 @@ class RoomMember {
   final String? avatarId;
   /// The member's stable identity colour index.
   final int colorIndex;
+
+  /// A browser guest: may chat and send files, nothing else.
+  final bool isGuest;
 }
 
 /// A one-off notice for the chat screen (snackbar), optionally closing the room.
@@ -169,7 +175,9 @@ class RoomController extends ChangeNotifier {
     required this.saveFilesLocally,
     this.avatarId,
     String? password,
-  }) : _password = password {
+    OutboxStore? outbox,
+  })  : _password = password,
+        outbox = outbox ?? OutboxStore() {
     _sub = ws.messages.listen(_onMessage);
     _init();
   }
@@ -182,6 +190,9 @@ class RoomController extends ChangeNotifier {
   final bool Function() saveFilesLocally;
   /// This device's bundled avatar id (sent on join). Null means identity circle.
   final String? avatarId;
+
+  /// Where the offline queue waits while there is no host: encrypted on disk.
+  final OutboxStore outbox;
 
   final Map<String, RoomMember> members = {};
   final List<ChatItem> messages = [];
@@ -330,6 +341,8 @@ class RoomController extends ChangeNotifier {
     }
     if (_disposed) return;
     if (hasKey) keyState = KeyState.ready;
+    await _restoreOutbox();
+    if (_disposed) return;
     _sendJoin();
   }
 
@@ -464,7 +477,7 @@ class RoomController extends ChangeNotifier {
       case 'room_joined':
         _onJoined(msg);
         // The host is back: anything written while it was away goes out now.
-        flushOutbox();
+        unawaited(flushOutbox());
       case 'member_joined':
         _onMemberJoined(msg);
       case 'member_left':
@@ -1679,33 +1692,103 @@ class RoomController extends ChangeNotifier {
 
   // ------------------------------------------------------------ offline outbox
 
-  /// Messages waiting for the connection. The envelope is already encrypted, so
-  /// what waits is ciphertext; nothing plaintext is written to disk.
+  /// Brings back what was written while the host was away, before this screen
+  /// even shows the room. The text comes from the encrypted queue on disk.
+  Future<void> _restoreOutbox() async {
+    try {
+      final pending = await outbox.load(roomId);
+      if (pending.isEmpty || _disposed) return;
+      for (final saved in pending) {
+        if (_ids.contains(saved.id)) continue;
+        final item = ChatItem(
+          id: saved.id,
+          senderId: selfId ?? '',
+          senderName: '',
+          timestamp: saved.timestamp,
+          iv: '',
+          ciphertext: '',
+          mac: '',
+          encrypted: encryptionEnabled,
+        )
+          ..state = ItemState.ready
+          ..text = saved.text
+          ..sendStatus = SendStatus.sending
+          ..queued = true;
+        _ids.add(item.id);
+        messages.add(item);
+        _outbox.add(item);
+      }
+      _sortMessages();
+      _changed();
+    } catch (_) {
+      // A broken queue must not stop the room from opening.
+    }
+  }
+
+  /// Writes the queue (text only) encrypted with the device key.
+  void _persistOutbox() {
+    final pending = [
+      for (final item in _outbox)
+        if (item.text != null) PendingMessage(id: item.id, timestamp: item.timestamp, text: item.text!),
+    ];
+    outbox.save(roomId, pending).catchError((_) {});
+  }
+
+  /// Messages waiting for the connection, oldest first. What waits on disk is
+  /// the text, sealed with the device key (see OutboxStore); the envelope is
+  /// built again when the host is back, because the sender id of a new session
+  /// is part of the encryption binding.
   final List<ChatItem> _outbox = [];
 
   /// How many of this device's messages are waiting to be sent.
   int get queuedCount => _outbox.length;
+
+  /// The queued messages, for the retry/delete list in the composer.
+  List<ChatItem> get queued => List<ChatItem>.unmodifiable(_outbox);
 
   void _queue(ChatItem item) {
     item
       ..sendStatus = SendStatus.sending
       ..queued = true;
     _outbox.add(item);
+    _persistOutbox();
     _changed();
   }
 
   /// Sends what waited for the host, oldest first. Called after a (re)join, and
   /// safe to call any time.
-  void flushOutbox() {
+  ///
+  /// Each message is sealed again with this session's id and the current room
+  /// key: a session id is part of the AAD, so an envelope from the previous
+  /// connection would no longer open.
+  Future<void> flushOutbox() async {
     if (_outbox.isEmpty || !canSend) return;
+    final me = selfId;
+    if (me == null) return;
+    final key = _primary;
     for (final item in List<ChatItem>.of(_outbox)) {
+      // A plaintext room sends text; a room with a key seals it again.
+      if (encryptionEnabled && key != null && item.text != null) {
+        final blob = await crypto.encryptMessage(
+          roomKey: key,
+          roomId: roomId,
+          senderId: me,
+          timestamp: item.timestamp,
+          plaintext: jsonEncode({'v': 1, 'text': item.text}),
+        );
+        item
+          ..senderId = me
+          ..iv = blob.iv
+          ..ciphertext = blob.ciphertext
+          ..mac = blob.mac;
+      }
       final sent = ws.send({
         'type': 'message',
         'roomId': roomId,
         'id': item.id,
         'avatarId': item.avatarId,
         'colorIndex': item.colorIndex,
-        if (item.encrypted) ...{
+        if (item.encrypted && item.ciphertext.isNotEmpty) ...{
           'iv': item.iv,
           'ciphertext': item.ciphertext,
           'mac': item.mac,
@@ -1713,7 +1796,11 @@ class RoomController extends ChangeNotifier {
           'text': item.text ?? '',
         'timestamp': item.timestamp,
       });
-      if (!sent) return; // Still offline: the rest keep waiting.
+      if (!sent) {
+        // Still offline: the rest keep waiting.
+        _persistOutbox();
+        return;
+      }
       _outbox.remove(item);
       item.queued = false;
       _sendTimers[item.id] = Timer(kSendTimeout, () {
@@ -1723,6 +1810,29 @@ class RoomController extends ChangeNotifier {
         }
       });
     }
+    _persistOutbox();
+    _save(messages.where((m) => _ids.contains(m.id)).toList());
+    _changed();
+  }
+
+  /// Tries the queue again now (the retry button of the queued list).
+  void retryQueued() {
+    unawaited(flushOutbox());
+  }
+
+  /// Throws one queued message away, here and in the saved queue.
+  void deleteQueued(String id) {
+    final index = _outbox.indexWhere((item) => item.id == id);
+    if (index < 0) return;
+    final item = _outbox.removeAt(index);
+    item.queued = false;
+    messages.remove(item);
+    // The record stays on disk as a deletion stub, like any deleted message.
+    store.appendRecords(roomId, [
+      {'id': item.id, 'senderId': item.senderId, 'senderName': item.senderName,
+        'timestamp': item.timestamp, 'deleted': true},
+    ]).catchError((_) {});
+    _persistOutbox();
     _changed();
   }
 
@@ -2117,6 +2227,8 @@ class RoomController extends ChangeNotifier {
     _keys.clear();
     // The password is not kept: coming back asks for it again.
     _password = null;
+    // Queued messages already left do not need to wait on disk anymore.
+    _persistOutbox();
   }
 
   /// Removes the room's keys and history from this device.
@@ -2177,6 +2289,7 @@ class RoomController extends ChangeNotifier {
   void _forgetRoom() {
     _keys.clear();
     store.deleteRoom(roomId).catchError((_) {});
+    outbox.clear(roomId).catchError((_) {});
   }
 
   void _close() {

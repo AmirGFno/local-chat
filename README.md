@@ -97,6 +97,10 @@ Release/
 
 میزبان (ویندوز یا اندروید) همان پورت `8080` را برای صفحهٔ مرورگر هم باز می‌کند. دستگاهی که برنامه ندارد، آدرس `http://<IP>:8080` را در مرورگر باز می‌کند، نام می‌گذارد، و می‌تواند اتاق بسازد، فهرست اتاق‌ها را ببیند، وارد شود و گفتگو کند. رمزنگاری همان است که برنامه استفاده می‌کند (X25519، HKDF-SHA256، AES-256-GCM)، پس پیام‌ها برای کاربران برنامه خوانا هستند.
 
+- **دامنهٔ دسترسی مهمان فقط چت و ارسال فایل است**: ساخت اتاق، تغییر نام/تنظیمات، اخراج عضو، حذف پیام برای همه، رمز اتاق و بازی/لابی برای مهمان وجود ندارد و سرور هم این فرمان‌ها را از هر اتصال مرورگری رد می‌کند. صفحهٔ مهمان دکمه و فرم ساخت اتاق ندارد.
+- صفحهٔ مهمان تم **سادهٔ روشن** و **دارک معمولی** (بر اساس `prefers-color-scheme`) دارد و اثری از تم‌های ویژهٔ برنامه و افکت‌ها در آن نیست.
+- فایل: مهمان فایل تا ۸ مگابایت را با کلید روم رمزنگاری و به‌صورت یک پیام می‌فرستد (همان قالبی که برنامه می‌خواند) و فایل‌های درون‌پیامی را می‌تواند از همان صفحه دانلود کند.
+- کنار نام هر فرستنده دو نشان مختلف هست: 👑 **مالک** و 🌐 **مهمان**. برنامه هم همین دو آیکن را در حباب پیام و فهرست اعضا نشان می‌دهد (`senderOwner` / `senderGuest` / `isGuest`).
 - روم رمزدار: مهمان وب پیش از ورود یک دیالوگ رمز می‌بیند (`prompt`) و تا تأیید رمز هیچ درخواستی فرستاده نمی‌شود؛ رمز فقط تا پایان همان صفحه نگه داشته می‌شود.
 - روم بدون رمزنگاری سرتاسری در صفحهٔ مهمان با نشان «بدون رمزنگاری» و ارسال متن ساده پشتیبانی می‌شود.
 - مهمان وب **نمی‌تواند** مدیریت کند: حذف اتاق، تغییر نام یا تنظیمات، حذف عضو، حذف پیام برای همه، و تعیین/برداشتن رمز روم. سرور این فرمان‌ها را از هر اتصال مرورگری رد می‌کند (اتصال مرورگر هدر `Origin` دارد و برنامه ندارد). این یک محافظ برای مرورگر است، نه احراز هویت.
@@ -241,6 +245,21 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 - **مهمان وب**: در نمای روم یک بخش بازی با همان حالت خالی و فهرست لابی‌های فعال (فقط‌خواندنی) دارد.
 - **مدل‌های Dart**: `GameLobby`، `GameLobbyStatus`، `GameLobbySeat`، `GameInfo`/`kBundledGames` و `GameLobbyController` (هم‌گام با هاست؛ هیچ منطق بازی در آن نیست).
 
+## ۸٫۴ پخش صدا و ویدیو داخل برنامه
+
+- فایل‌های صوتی/ویدیویی پیام‌ها با آیکن پخش داخل خود برنامه باز می‌شوند (پکیج `media_kit` روی اندروید و ویندوز؛ بدون وابستگی به پخش‌کنندهٔ بیرونی).
+- کنترل‌ها: پخش/توقف، جابه‌جایی (seek)، بی‌صدا، تمام‌صفحه و بستن.
+- تنها یک پخش هم‌زمان: هر پخش در صفحهٔ خودش است و با بسته شدن، پخش قطع و آزاد می‌شود؛ باز کردن فایل بعدی صفحهٔ قبلی را می‌بندد.
+- فایل رمزگشایی‌شده فقط در **کش موقت** نوشته می‌شود و بعد از بستن پخش‌کننده همان فایل موقت پاک می‌شود. متن ساده هیچ‌وقت جایی ذخیره نمی‌ماند.
+
+## ۸٫۵ صف آفلاین پایدار (پیام‌های در انتظار)
+
+- پیامی که وقتی هاست در دسترس نیست نوشته می‌شود، هم در حافظه و هم روی دیسک نگه داشته می‌شود: فایل هر روم در `<پوشهٔ پشتیبانی برنامه>/outbox/<roomId>.bin`و محتوای آن **AES-256-GCM با کلید دستگاه** است که در **حافظهٔ امن** (flutter_secure_storage) ذخیره شده. حتی برای رومی که رمزنگاری سرتاسری‌اش خاموش است، صف روی دیسک بدون رمز نوشته نمی‌شود.
+- با هر اتصال دوباره، صف خودکار پردازش می‌شود و هر پیام **با `senderId` نشست جدید دوباره رمزنگاری** می‌شود (شناسهٔ نشست بخشی از AAD است، پس پاکت نشست قبلی دیگر باز نمی‌شود).
+- رابط کاربری: شمارندهٔ «در انتظار اتصال» در نوار نوشتن، با یک لیست بازشو: تلاش دوباره برای همه، یا حذف تک‌تک پیام‌ها. با حذف/خروج اتاق، صف رمزنگاری‌شدهٔ آن هم پاک می‌شود.
+- فایل‌های در حال ارسال در صف ذخیره نمی‌شوند (حجم زیاد و وابسته به انتقال زنده)؛ صف مخصوص پیام‌های متنی است.
+- تست: `app/test/outbox_store_test.dart` (رمزشده بودن روی دیسک، کلید اشتباه، فایل خراب، شناسهٔ ناامن).
+
 ## ۹. CI (GitHub Actions)
 
 با push روی `main`:
@@ -289,7 +308,7 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 | `welcome` | `clientId` |
 | `rooms` | `rooms: [{id, name, memberCount, ownerId, hasPassword, encryptionEnabled}]` (روم خالی هم با `memberCount: 0` دیده می‌شود؛ رمز و hash هیچ‌وقت فرستاده نمی‌شوند) |
 | `room_created` | `room: {id, name, memberCount, ownerId, hasPassword, encryptionEnabled}`, `ownerToken` (فقط برای سازنده) |
-| `room_joined` | `roomId`, `name`, `keyHolderId`, `isOwner`, `hasPassword`, `encryptionEnabled`, `members: [{clientId, name, publicKey, isOwner}]`, `history` |
+| `room_joined` | `roomId`, `name`, `keyHolderId`, `isOwner`, `hasPassword`, `encryptionEnabled`, `members: [{clientId, name, publicKey, isOwner, isGuest}]`, `history` |
 | `room_password_changed` | `roomId`, `hasPassword` (اعضای حاضر بیرون نمی‌روند) |
 | `game_lobbies` | `roomId`, `lobbies: [{lobbyId, gameId, adminId, minPlayers, maxPlayers, status, players, queue, spectators}]` |
 | `game_lobby_created` | `lobby` (همان ساختار؛ فقط برای سازنده، تا `lobbyId` را بداند) |
@@ -298,7 +317,7 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 | `room_settings_updated` | `roomId`, `roomIcon`, `deletedMessageMode`, `encryptionEnabled` |
 | `member_joined` | `roomId`, `member`, `keyHolderId` |
 | `member_left` | `roomId`, `clientId` |
-| `message` | `roomId`, `id`, `senderId`, `senderName`, `timestamp` و یا `iv`,`ciphertext`,`mac` (روم رمزنگاری‌شده، `encrypted: true`) یا `text` (روم بدون رمزنگاری، `encrypted: false`) |
+| `message` | `roomId`, `id`, `senderId`, `senderName`, `senderGuest`, `senderOwner`, `timestamp` و یا `iv`,`ciphertext`,`mac` (روم رمزنگاری‌شده، `encrypted: true`) یا `text` (روم بدون رمزنگاری، `encrypted: false`) |
 | `wrapped_key` | `roomId`, `fromId`, `toId`, `iv`, `ciphertext`, `mac` |
 | `room_deleted` | `roomId` (وقتی مالک روم را حذف کند) |
 | `room_renamed` | `roomId`, `name` |
@@ -313,6 +332,9 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 
 **Local Chat** is a Flutter app (Windows and Android) that talks to a WebSocket host on the LAN. Messages are end-to-end encrypted by default: the server stores and relays only ciphertext, kept in RAM with a cap of 100 messages per room. A room owner can turn that encryption off per room (a loud warning says the host can then read new messages, and messages encrypted before stay encrypted), and a room can carry a password that only gates joining — the host keeps a salted hash of it, never the password itself. Rooms are kept in RAM when they become empty; only the owner can delete a room (`delete_room`), rename it, or remove members. The owner token is given only to the creator and is kept in RAM by the app for the session.
 
+- **Guests are chat-and-files only**: the guest page has no room creation form, no management and no games; it keeps the plain light/dark theme, and guests can send files up to 8 MB encrypted with the room key. Both clients badge the room owner (👑) and guests (🌐) next to names, from `senderOwner`/`senderGuest`/`isGuest`.
+- **In-app audio and video**: audio and video messages play inside the app (media_kit on Android and Windows) with play/pause, seek, mute, fullscreen and close; the decrypted file lives in the temp cache only until the player closes.
+- **Durable offline queue**: messages written without a host are sealed on disk with a device key from secure storage (never plaintext, even in rooms without end-to-end encryption), re-encrypted with the new session's sender id when the connection is back, and can be retried or deleted from the composer.
 - **Games and lobbies (no game shipped yet)**: the chat header has a gamepad button next to the pin. It opens a sheet with the bundled games (an empty state today, 2 columns on a phone and up to 8 on a desktop, shrinking with the window) and the active lobbies of the room. The host implements the full lobby protocol (`game_lobby_create/list/join/queue/leave/start/delete/state`) with capacity, a waiting queue, spectators, queue-to-player promotion and admin-only start/delete; the app mirrors it through `GameLobby`/`GameLobbyStatus` and `GameLobbyController`.
 - **Server** (`server/`): Node.js + `ws`. Run `npm install && npm start`, `npm test` runs the protocol tests.
 - **Windows build**: the release folder contains `server/` with `node_modules` and a portable `node.exe`. The app starts the bundled server (hidden) when port 8080 is closed and it points to this machine. It shows the LAN address to share.
