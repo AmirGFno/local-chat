@@ -23,10 +23,18 @@ import '../widgets/window_controls.dart';
 
 /// Live, end-to-end encrypted chat inside one room.
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, required this.roomId, required this.roomName});
+  const ChatScreen({
+    super.key,
+    required this.roomId,
+    required this.roomName,
+    this.focusMessageId,
+  });
 
   final String roomId;
   final String roomName;
+
+  /// Message to scroll to once the room is open (from search or a notification).
+  final String? focusMessageId;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -63,13 +71,49 @@ class _ChatScreenState extends State<ChatScreen> {
       saveFilesLocally: () => app.saveFilesLocally,
       avatarId: app.avatarId,
     );
+    _room.onRead = (at) => app.markRoomRead(widget.roomId, at);
+    _room.onMessageFromOther = _onForeignMessage;
     _room.addListener(_onRoomChanged);
     _eventSub = _room.events.listen(_onEvent);
     _scroll.addListener(_onScroll);
+    if (widget.focusMessageId != null) {
+      // The history loads after the join, so look for the message a few times.
+      _focusTimer = Timer.periodic(const Duration(milliseconds: 400), (timer) {
+        if (!mounted) {
+          timer.cancel();
+          return;
+        }
+        if (_room.messages.any((m) => m.id == widget.focusMessageId)) {
+          timer.cancel();
+          _jumpTo(widget.focusMessageId!);
+        }
+      });
+    }
+  }
+
+  Timer? _focusTimer;
+  DateTime _lastTypingSent = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// A message from another device: badge, notification, and read state when the
+  /// user is looking at the room.
+  void _onForeignMessage(ChatItem item) {
+    if (!mounted) return;
+    final app = AppScope.read(context);
+    final roomName = _room.name.isEmpty ? widget.roomName : _room.name;
+    app.onMessageFromOther(
+      roomId: widget.roomId,
+      roomName: roomName,
+      senderName: item.senderName.isEmpty ? S.t('someoneTyping') : item.senderName,
+      text: item.text,
+      mentioned: _room.mentionsMe(item),
+      roomVisible: true,
+    );
+    if (_nearBottom) _room.markRead();
   }
 
   @override
   void dispose() {
+    _focusTimer?.cancel();
     _room.removeListener(_onRoomChanged);
     _eventSub.cancel();
     // Leaving the screen leaves the room and drops the room key from memory.
@@ -87,6 +131,8 @@ class _ChatScreenState extends State<ChatScreen> {
   void _onScroll() {
     final away = !_nearBottom;
     if (away != _showJump && mounted) setState(() => _showJump = away);
+    // Seeing the newest message means the room is read up to there.
+    if (!away && _room.joined) _room.markRead();
   }
 
   void _onRoomChanged() {
@@ -94,6 +140,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final wasNear = _nearBottom;
     setState(() {});
     if (wasNear) _scrollToEnd();
+    // Opening a room reads it: the badge clears and the position is saved.
+    if (_room.joined && wasNear) _room.markRead();
     if (_room.roomMissing && !_restorePrompted) {
       _restorePrompted = true;
       _askRestore();
@@ -984,6 +1032,22 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // ------------------------------------------------------------ build helpers
 
+  /// Tells the room that this device is typing, at most every few seconds.
+  void _notifyTyping() {
+    if (!_room.canSend) return;
+    final now = DateTime.now();
+    if (now.difference(_lastTypingSent) < const Duration(seconds: 3)) return;
+    _lastTypingSent = now;
+    _room.notifyTyping();
+  }
+
+  /// Display names of the members of this room, for `@mention` highlighting.
+  Set<String> _mentionNames() => {
+        for (final member in _room.members.values)
+          if (member.name.trim().isNotEmpty) member.name.trim(),
+      };
+
+
   Color _keyColor(Palette p) => switch (_room.keyState) {
         KeyState.exchanging => p.accentSoft,
         KeyState.ready => p.accent,
@@ -1174,18 +1238,23 @@ class _ChatScreenState extends State<ChatScreen> {
                                 final key = _itemKeys.putIfAbsent(item.id, () => GlobalKey());
                                 return KeyedSubtree(
                                   key: key,
-                                  child: _Bubble(
-                                    item: item,
-                                    mine: item.senderId == me,
-                                    filesSaved: _room.saveFilesLocally(),
-                                    palette: p,
-                                    onMenu: (pos) => _showMenu(item, pos),
-                                    onQuoteTap: _jumpTo,
-                                    onOpenFile: _openFileFromBubble,
-                                    onRetryKey: () {
-                                      if (!_room.requestKeyAgain()) _snack(S.t('keyNoOneOnline'));
-                                    },
-                                    onCancelTransfer: () => _room.cancelFile(item),
+                                  child: _EnteringBubble(
+                                    index: i,
+                                    child: _Bubble(
+                                      item: item,
+                                      mine: item.senderId == me,
+                                      filesSaved: _room.saveFilesLocally(),
+                                      palette: p,
+                                      onMenu: (pos) => _showMenu(item, pos),
+                                      onQuoteTap: _jumpTo,
+                                      onOpenFile: _openFileFromBubble,
+                                      onRetryKey: () {
+                                        if (!_room.requestKeyAgain()) _snack(S.t('keyNoOneOnline'));
+                                      },
+                                      onCancelTransfer: () => _room.cancelFile(item),
+                                      mentionNames: _mentionNames(),
+                                      showTicks: p.showTicks && app.deliveryTicks,
+                                    ),
                                   ),
                                 );
                               },
@@ -1202,7 +1271,9 @@ class _ChatScreenState extends State<ChatScreen> {
               canSend: _room.canSend,
               joined: _room.joined,
               palette: p,
+              typingName: _room.typingName,
               onCloseReply: () => setState(() => _replyTo = null),
+              onTyping: _notifyTyping,
             ),
           ],
         ),
@@ -1239,6 +1310,8 @@ class _Composer extends StatelessWidget {
     required this.joined,
     required this.palette,
     required this.onCloseReply,
+    this.typingName,
+    this.onTyping,
   });
 
   final bool busy;
@@ -1252,6 +1325,12 @@ class _Composer extends StatelessWidget {
   final bool joined;
   final Palette palette;
   final VoidCallback onCloseReply;
+
+  /// Name of the member who is typing right now, if any.
+  final String? typingName;
+
+  /// Called while the user types, so the others see "typing…".
+  final VoidCallback? onTyping;
 
   @override
   Widget build(BuildContext context) {
@@ -1275,6 +1354,24 @@ class _Composer extends StatelessWidget {
                       const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
                       const SizedBox(width: 8),
                       Text(S.t('sendingFile'), style: TextStyle(color: p.textMuted, fontSize: 12)),
+                    ],
+                  ),
+                ),
+              if (typingName != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6, left: 4),
+                  child: Row(
+                    children: [
+                      _TypingDots(palette: p),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          S.t('isTyping', {'name': typingName!}),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: p.textMuted, fontSize: 12, fontStyle: FontStyle.italic),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -1330,6 +1427,7 @@ class _Composer extends StatelessWidget {
                         maxLines: 4,
                         maxLength: 1000,
                         textInputAction: TextInputAction.send,
+                        onChanged: (_) => onTyping?.call(),
                         onSubmitted: (_) => onSend(),
                         decoration: InputDecoration(
                           hintText: canSend
@@ -1464,6 +1562,8 @@ class _Bubble extends StatelessWidget {
     required this.onOpenFile,
     required this.onRetryKey,
     required this.onCancelTransfer,
+    this.mentionNames = const <String>{},
+    this.showTicks = true,
   });
 
   final ChatItem item;
@@ -1476,6 +1576,12 @@ class _Bubble extends StatelessWidget {
   final void Function(FileRef file) onOpenFile;
   final void Function() onRetryKey;
   final void Function() onCancelTransfer;
+
+  /// Member names: `@them` is highlighted in the text.
+  final Set<String> mentionNames;
+
+  /// Show delivery/read ticks on this device's own messages.
+  final bool showTicks;
 
   @override
   Widget build(BuildContext context) {
@@ -1526,6 +1632,10 @@ class _Bubble extends StatelessWidget {
           text: item.text ?? '',
           style: TextStyle(color: p.bubbleText(mine)),
           linkColor: p.bubbleText(mine),
+          // `@name` of a member is highlighted, and a mention of this device
+          // gets the accent colour.
+          mentionNames: mentionNames,
+          mentionColor: mine ? p.bubbleText(mine) : p.accent,
         ),
     };
 
@@ -1544,8 +1654,12 @@ class _Bubble extends StatelessWidget {
           decoration: BoxDecoration(
             color: mine ? p.bubbleMine : p.bubbleOther,
             borderRadius: p.bubbleRadius(mine),
-            border: Border.all(color: mine ? p.accent.withValues(alpha: 0.4) : p.border),
-            boxShadow: p.dark ? [BoxShadow(color: p.glow, blurRadius: 8)] : null,
+            border: Border.all(
+              color: mine ? p.accent.withValues(alpha: 0.4) : p.border,
+            ),
+            boxShadow: p.dark || p.blur > 0
+                ? [BoxShadow(color: p.glow.withValues(alpha: 0.35), blurRadius: 12, offset: const Offset(0, 4))]
+                : null,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1648,12 +1762,10 @@ class _Bubble extends StatelessWidget {
                       fontSize: 11,
                     ),
                   ),
-                  if (mine && item.sendStatus != null) ...[
+                  if (mine && item.sendStatus != null && showTicks) ...[
                     const SizedBox(width: 4),
-                    if (p.showTicks && item.sendStatus == SendStatus.sent)
-                      const Icon(Icons.done_all, size: 13, color: Colors.white)
-                    else
-                      _StatusIcon(status: item.sendStatus!, palette: p),
+                    // sent = one tick, read by the other side = two accent ticks.
+                    _StatusIcon(status: item.sendStatus!, palette: p, read: item.seenByMe),
                   ],
                 ],
               ),
@@ -1764,16 +1876,20 @@ class _FileBody extends StatelessWidget {
 }
 
 class _StatusIcon extends StatelessWidget {
-  const _StatusIcon({required this.status, required this.palette});
+  const _StatusIcon({required this.status, required this.palette, this.read = false});
 
   final SendStatus status;
   final Palette palette;
+
+  /// The other side reported reading this message.
+  final bool read;
 
   @override
   Widget build(BuildContext context) {
     final (icon, color, label) = switch (status) {
       SendStatus.sending => (Icons.schedule, palette.textMuted, S.t('sending')),
-      SendStatus.sent => (Icons.done_all, palette.accent, S.t('sent')),
+      SendStatus.sent when read => (Icons.done_all, palette.accent, S.t('read')),
+      SendStatus.sent => (Icons.done, palette.textMuted, S.t('sent')),
       SendStatus.failed => (Icons.error_outline, palette.danger, S.t('sendFailed')),
     };
     return Tooltip(message: label, child: Icon(icon, size: 13, color: color));
@@ -1822,3 +1938,104 @@ class _TransferBody extends StatelessWidget {
   }
 }
 
+/// Fades and lifts a message into place the first time it is built, so a new
+/// message arrives instead of appearing.
+class _EnteringBubble extends StatefulWidget {
+  const _EnteringBubble({required this.index, required this.child});
+
+  final int index;
+  final Widget child;
+
+  @override
+  State<_EnteringBubble> createState() => _EnteringBubbleState();
+}
+
+class _EnteringBubbleState extends State<_EnteringBubble> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  late final Animation<double> _curve = CurvedAnimation(parent: _controller, curve: Curves.easeOut);
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.forward();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _curve,
+      child: SlideTransition(
+        position: Tween<Offset>(begin: const Offset(0, 0.06), end: Offset.zero).animate(_curve),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// The three bouncing dots of the typing indicator.
+class _TypingDots extends StatefulWidget {
+  const _TypingDots({required this.palette});
+
+  final Palette palette;
+
+  @override
+  State<_TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<_TypingDots> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < 3; i++)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                child: Transform.translate(
+                  offset: Offset(0, -2 * _bounce(i)),
+                  child: Container(
+                    width: 5,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: widget.palette.textMuted.withValues(alpha: 0.4 + 0.6 * _bounce(i)),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// A phase-shifted sine per dot, in 0..1.
+  double _bounce(int index) {
+    final t = (_controller.value + index * 0.18) % 1.0;
+    final value = (t < 0.5 ? t : 1 - t) * 2; // triangle wave 0..1..0
+    return value;
+  }
+}

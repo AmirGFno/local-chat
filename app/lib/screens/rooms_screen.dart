@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
+import '../models/chat_item.dart';
 import '../models/room_icons.dart';
 import '../models/room_list_diff.dart';
 import '../theme/palette.dart';
@@ -11,6 +12,7 @@ import '../widgets/app_background.dart';
 import '../widgets/window_controls.dart';
 import 'chat_screen.dart';
 import 'config_screen.dart';
+import 'search_screen.dart';
 
 /// Lists active rooms and lets the user create one or open one.
 class RoomsScreen extends StatefulWidget {
@@ -52,6 +54,9 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Stop polling while the app is in the background.
     _visible = state == AppLifecycleState.resumed;
+    // A message in the room on screen is read already while the app is focused,
+    // so it does not raise a notification.
+    _app.appFocused = _visible;
     if (_visible) {
       _startTimer();
     } else {
@@ -120,6 +125,14 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
         if (roomListChanged(_rooms, next)) {
           setState(() => _rooms = next);
         }
+        // The host reports when each room last moved; anything newer than this
+        // device's read position is unread and gets a badge.
+        for (final room in next) {
+          final id = room['id'];
+          if (id is! String) continue;
+          final activity = (room['lastActivity'] as num?)?.toInt() ?? 0;
+          unawaited(_app.unread.noteActivity(id, activity));
+        }
         _addLocalRooms();
       case 'room_deleted':
         setState(() => _rooms.removeWhere((r) => r['id'] == msg['roomId']));
@@ -169,6 +182,7 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
       case 'leave':
         // Leaving only removes the room and its local copy from this device.
         await _app.store.deleteRoom(id);
+        await _app.unread.forget(id);
         if (mounted) {
           setState(() => _rooms.removeWhere((r) => r['id'] == id));
         }
@@ -244,6 +258,15 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
         ),
         actions: [
           IconButton(
+            tooltip: S.t('search'),
+            icon: const Icon(Icons.search),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const SearchScreen()),
+              );
+            },
+          ),
+          IconButton(
             tooltip: S.t('refresh'),
             icon: const Icon(Icons.refresh),
             onPressed: _refresh,
@@ -289,19 +312,35 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
                   itemBuilder: (context, i) {
                     final room = _rooms[i];
                     final count = room['memberCount'] as int? ?? 0;
+                    final id = room['id'] as String;
+                    final unread = _app.unread;
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Panel(
                         padding: EdgeInsets.zero,
                         child: ListTile(
                           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                          leading: CircleAvatar(
-                            backgroundColor: p.accent.withValues(alpha: 0.15),
-                            child: Icon(roomIconFor(roomIconIdOf(room)), color: p.accent),
+                          leading: _BadgedIcon(
+                            palette: p,
+                            unreadText: unread.hasUnread(id) ? unread.badgeText(id) : null,
+                            mentioned: unread.hasMention(id),
+                            child: CircleAvatar(
+                              backgroundColor: p.accent.withValues(alpha: 0.15),
+                              child: Icon(roomIconFor(roomIconIdOf(room)), color: p.accent),
+                            ),
                           ),
-                          title: Text(room['name'] as String, style: const TextStyle(fontWeight: FontWeight.w600)),
+                          title: Text(
+                            room['name'] as String,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: unread.hasUnread(id) ? FontWeight.w700 : FontWeight.w600,
+                              color: p.text,
+                            ),
+                          ),
                           subtitle: Text(
                             room['local'] == true ? S.t('notOnServer') : S.t('members', {'n': '$count'}),
+                            style: TextStyle(color: p.textMuted, fontSize: 12.5),
                           ),
                           trailing: PopupMenuButton<String>(
                             tooltip: S.t('menuMore'),
@@ -314,7 +353,7 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
                                 PopupMenuItem(value: 'delete', child: Text(S.t('deleteRoom'))),
                             ],
                           ),
-                          onTap: () => _openRoom(room['id'] as String, room['name'] as String),
+                          onTap: () => _openRoom(id, room['name'] as String),
                         ),
                       ),
                     );
@@ -370,6 +409,87 @@ class _NewRoomDialogState extends State<_NewRoomDialog> {
           child: Text(S.t('create')),
         ),
       ],
+    );
+  }
+}
+
+/// An avatar with the unread badge over its corner: the number of new messages,
+/// an accent ring for a room that has messages but no history on this device,
+/// and an accent dot when the newest of them mentions this device.
+class _BadgedIcon extends StatelessWidget {
+  const _BadgedIcon({
+    required this.palette,
+    required this.unreadText,
+    required this.mentioned,
+    required this.child,
+  });
+
+  final Palette palette;
+  final String? unreadText;
+  final bool mentioned;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final ring = unreadText == '•';
+    return SizedBox(
+      width: 46,
+      height: 46,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(child: Center(child: child)),
+          if (unreadText != null)
+            Positioned(
+              right: 0,
+              top: 0,
+              child: ring
+                  ? Container(
+                      width: 12,
+                      height: 12,
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: p.dark ? p.surface : Colors.white, width: 2),
+                      ),
+                    )
+                  : Container(
+                      constraints: const BoxConstraints(minWidth: 20),
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: p.dark ? p.surface : Colors.white, width: 2),
+                      ),
+                      child: Text(
+                        localDigits(unreadText!),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: p.onAccent,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          height: 1.3,
+                        ),
+                      ),
+                    ),
+            ),
+          if (mentioned)
+            Positioned(
+              left: 0,
+              top: 0,
+              child: Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: p.danger,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: p.dark ? p.surface : Colors.white, width: 1.5),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

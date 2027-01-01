@@ -285,6 +285,7 @@ function normalizeAvatarId(value) {
 }
 
   function roomSummary(room) {
+    const last = room.messages.length > 0 ? room.messages[room.messages.length - 1] : null;
     return {
       id: room.id,
       name: room.name,
@@ -292,6 +293,11 @@ function normalizeAvatarId(value) {
       ownerId: room.ownerId,
       deletedMessageMode: room.deletedMessageMode,
       roomIcon: room.roomIcon,
+      // Server clock of the newest message (0 when the room is empty). Clients
+      // compare it with the last message they read to show an unread badge,
+      // without having to open (and decrypt) the room.
+      lastActivity: last ? (last.receivedAt ?? last.timestamp ?? 0) : 0,
+      messageCount: room.messages.length,
     };
   }
 
@@ -635,6 +641,9 @@ function normalizeAvatarId(value) {
             avatarId: client.avatarId ?? null,
             colorIndex: client.colorIndex,
             timestamp: data.timestamp,
+            // receivedAt is the server clock: clients order and display by it,
+            // so devices with different clocks still see one order.
+            receivedAt: Date.now(),
             iv: data.iv,
             ciphertext: data.ciphertext,
             mac: data.mac,
@@ -930,6 +939,20 @@ function normalizeAvatarId(value) {
           return broadcastToRoom(room, { type: 'reaction', roomId: room.id, messageId: data.messageId, reactions: list });
         }
 
+        case 'typing': {
+          // "Is typing" is relayed to the rest of the room and never stored:
+          // nothing to keep, nothing to leak after it stops.
+          if (client.roomId !== data.roomId) return sendError(ws, 'You are not in this room');
+          const room = rooms.get(client.roomId);
+          if (!room) return sendError(ws, 'Room not found');
+          for (const id of room.members.keys()) {
+            if (id === clientId) continue;
+            const member = clients.get(id);
+            if (member) send(member.ws, { type: 'typing', roomId: room.id, byId: clientId, name: client.name });
+          }
+          return;
+        }
+
         case 'read_receipt': {
           // A member marks a message (and everything before it) as read. The
           // server relays the latest read id to the sender; nothing is stored.
@@ -996,6 +1019,7 @@ function normalizeAvatarId(value) {
             avatarId: client.avatarId ?? null,
             colorIndex: client.colorIndex,
             timestamp: data.timestamp,
+            receivedAt: Date.now(),
             iv: data.iv,
             ciphertext: data.ciphertext,
             mac: data.mac,

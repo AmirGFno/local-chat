@@ -218,6 +218,7 @@ class S {
     'jumpToLatest': {'fa': 'رفتن به آخرین پیام', 'en': 'Jump to latest'},
     'sending': {'fa': 'در حال ارسال', 'en': 'Sending'},
     'sent': {'fa': 'ارسال شد', 'en': 'Sent'},
+    'read': {'fa': 'خوانده شد', 'en': 'Read'},
     'sendFailed': {'fa': 'ارسال نشد', 'en': 'Not sent'},
     'quotedMissing': {'fa': 'پیام اصلی در دسترس نیست', 'en': 'Original message not available'},
     'today': {'fa': 'امروز', 'en': 'Today'},
@@ -356,5 +357,65 @@ class S {
     'youWereRemoved': {'fa': 'مالک روم شما را از روم خارج کرد.', 'en': 'The room owner removed you from this room.'},
     'save': {'fa': 'ذخیره', 'en': 'Save'},
     'newRoomName': {'fa': 'نام جدید روم', 'en': 'New room name'},
+
+    // Search, mentions, notifications, unread badges and the simplified labels.
+    'search': {'fa': 'جستجو', 'en': 'Search'},
+    'searchHint': {
+      'fa': 'جستجوی روم، نام کاربر یا متن پیام',
+      'en': 'Search rooms, people or message text',
+    },
+    'searchRooms': {'fa': 'روم‌ها', 'en': 'Rooms'},
+    'searchPeople': {'fa': 'افراد', 'en': 'People'},
+    'searchMessages': {'fa': 'پیام‌ها', 'en': 'Messages'},
+    'searchNoResults': {'fa': 'چیزی پیدا نشد.', 'en': 'Nothing found.'},
+    'searchHintLocal': {
+      'fa': 'پیام‌ها فقط روی همین دستگاه و در حافظه رمزگشایی می‌شوند.',
+      'en': 'Messages are decrypted in memory, on this device only.',
+    },
+    'searchResultCount': {'fa': '{n} نتیجه', 'en': '{n} results'},
+    'notificationNewMessage': {'fa': 'پیام جدید', 'en': 'New message'},
+    'notificationMention': {'fa': '{name} شما را منشن کرد', 'en': '{name} mentioned you'},
+    'notificationFrom': {'fa': 'از {name}', 'en': 'From {name}'},
+    'notificationsTitle': {'fa': 'اعلان‌ها', 'en': 'Notifications'},
+    'notificationsEnable': {'fa': 'اعلان پیام جدید', 'en': 'New message notifications'},
+    'notificationsShowText': {
+      'fa': 'نمایش متن پیام در اعلان (رمزنگاری‌شده است؛ پیش‌فرض خاموش)',
+      'en': 'Show the message text in the notification (it is decrypted; off by default)',
+    },
+    'notificationsHint': {
+      'fa': 'پیش‌فرض فقط نام روم و «پیام جدید» نشان داده می‌شود.',
+      'en': 'By default only the room name and "New message" are shown.',
+    },
+    'advancedMode': {'fa': 'حالت پیشرفته', 'en': 'Advanced mode'},
+    'advancedModeHint': {
+      'fa': 'نمایش شناسه‌های فنی (کد کاربری، شناسه روم). برای کاربر عادی لازم نیست.',
+      'en': 'Shows technical identifiers (user code, room id). Not needed by normal users.',
+    },
+    'deliveryTicks': {'fa': 'تیک تحویل و خوانده‌شدن', 'en': 'Delivered and read ticks'},
+    'deliveryTicksHint': {
+      'fa': 'وضعیت پیام‌های خودتان را با تیک نشان بده.',
+      'en': 'Show the state of your own messages with ticks.',
+    },
+    'someoneTyping': {'fa': 'کسی', 'en': 'Someone'},
+    'isTyping': {'fa': '{name} در حال نوشتن…', 'en': '{name} is typing…'},
+    'unreadBadge': {'fa': 'پیام خوانده‌نشده', 'en': 'unread'},
+    'mentionsYou': {'fa': 'شما را منشن کرد', 'en': 'mentioned you'},
+    'securityStatus': {'fa': 'وضعیت امنیت', 'en': 'Security'},
+    'securityOn': {'fa': 'فعال — سرتاسر رمزنگاری‌شده', 'en': 'On — end-to-end encrypted'},
+    'securityOff': {'fa': 'در حال آماده‌سازی…', 'en': 'Setting up…'},
+    'securityFailed': {'fa': 'کلید امن دریافت نشد', 'en': 'Secure key not received yet'},
+    'roomInfoSimple': {
+      'fa': 'همه پیام‌ها پیش از ارسال رمزنگاری می‌شوند و کلید فقط روی دستگاه‌های اعضا است.',
+      'en': 'Every message is encrypted before it leaves and the key lives only on members\' devices.',
+    },
+    'yourName': {'fa': 'نام نمایشی شما', 'en': 'Your display name'},
+    'roomLinkCopiedHint': {
+      'fa': 'لینک روم کپی شد. با باز کردن آن، دستگاه دیگر مستقیم به همین روم می‌آید.',
+      'en': 'Room link copied. Opening it takes another device straight to this room.',
+    },
+    'copyWebLink': {'fa': 'کپی لینک وب روم', 'en': 'Copy web room link'},
+    'openNotification': {'fa': 'باز کردن', 'en': 'Open'},
+    'dismiss': {'fa': 'بستن', 'en': 'Dismiss'},
+    'newMessagesBelow': {'fa': 'پیام جدید', 'en': 'New message'},
   };
 }

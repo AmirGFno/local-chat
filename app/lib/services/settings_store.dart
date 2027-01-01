@@ -131,6 +131,71 @@ class SettingsStore {
     await prefs.setString(_fontKey, font);
   }
 
+  // ------------------------------------------------------- notifications
+
+  static const _notifyKey = 'notificationsEnabled';
+  static const _notifyTextKey = 'notificationsShowText';
+  static const _advancedKey = 'advancedMode';
+  static const _ticksKey = 'deliveryTicks';
+  static const _skewKey = 'clockSkewMs';
+
+  /// New-message notifications. Default: on.
+  Future<bool> loadNotificationsEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_notifyKey) ?? true;
+  }
+
+  Future<void> saveNotificationsEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_notifyKey, value);
+  }
+
+  /// Show the message text in a notification. Default: off (the text is
+  /// decrypted content, so it only appears when the user asks for it).
+  Future<bool> loadNotificationsShowText() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_notifyTextKey) ?? false;
+  }
+
+  Future<void> saveNotificationsShowText(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_notifyTextKey, value);
+  }
+
+  /// Advanced mode shows the technical identifiers (user code, room id). It is
+  /// off by default: a normal user never needs them.
+  Future<bool> loadAdvancedMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_advancedKey) ?? false;
+  }
+
+  Future<void> saveAdvancedMode(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_advancedKey, value);
+  }
+
+  /// Read/delivered ticks on own messages. Default: on.
+  Future<bool> loadDeliveryTicks() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_ticksKey) ?? true;
+  }
+
+  Future<void> saveDeliveryTicks(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_ticksKey, value);
+  }
+
+  /// Last measured clock skew, kept so an offline start still sorts correctly.
+  Future<int> loadClockSkew() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_skewKey) ?? 0;
+  }
+
+  Future<void> saveClockSkew(int skewMs) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_skewKey, skewMs);
+  }
+
   /// Chat background id for [theme]; null when the user never chose one.
   Future<String?> loadChatBackground(String theme) async {
     final prefs = await SharedPreferences.getInstance();

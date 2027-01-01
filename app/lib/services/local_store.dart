@@ -179,6 +179,7 @@ class LocalStore {
   Future<void> deleteRoom(String roomId) async {
     await clearHistory(roomId);
     await _storage.delete(key: _keysName(roomId));
+    await clearLastRead(roomId);
     if (_safeId.hasMatch(roomId)) {
       final dir = Directory(p.join((await _baseDir()).path, 'files', roomId));
       if (await dir.exists()) await dir.delete(recursive: true);
@@ -219,6 +220,33 @@ class LocalStore {
       if (file != null && await file.exists()) await file.delete();
     });
   }
+
+  // ------------------------------------------------------- read state
+
+  /// Last message time this device marked as read in [roomId] (reference clock,
+  /// milliseconds). 0 when nothing was read yet. Kept in secure storage, so the
+  /// read position survives a restart and never lands in a plain file.
+  Future<int> readLastRead(String roomId) async {
+    if (!_safeId.hasMatch(roomId)) return 0;
+    final raw = await _storage.read(key: _readName(roomId));
+    final value = raw == null ? 0 : int.tryParse(raw) ?? 0;
+    return value < 0 ? 0 : value;
+  }
+
+  Future<void> writeLastRead(String roomId, int milliseconds) async {
+    if (!_safeId.hasMatch(roomId)) return;
+    await _storage.write(
+      key: _readName(roomId),
+      value: '${milliseconds < 0 ? 0 : milliseconds}',
+    );
+  }
+
+  Future<void> clearLastRead(String roomId) async {
+    if (!_safeId.hasMatch(roomId)) return;
+    await _storage.delete(key: _readName(roomId));
+  }
+
+  static String _readName(String roomId) => 'last_read_$roomId';
 
   // ------------------------------------------------------------ settings
 

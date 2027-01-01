@@ -1302,3 +1302,47 @@ test('guest crypto: X25519, HKDF-SHA256 and AES-256-GCM match Node\'s standard i
   const back = C.gcm(key, new Uint8Array(iv), new Uint8Array(aad)).decrypt(new Uint8Array(Buffer.concat([ct, tag])));
   assert.deepEqual(Buffer.from(back), plain);
 });
+
+test('message carries the server clock (receivedAt) and the room reports activity', async () => {
+  const a = await joinAs('Ali');
+  const roomId = await createRoom(a);
+  send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
+  await next(a.ws, 'room_joined');
+
+  const before = Date.now();
+  // The sender's clock is deliberately far in the past: the server clock is
+  // what clients order by, so a slow sender never jumps to the top.
+  send(a.ws, { type: 'message', roomId, ...envelope({ id: 'clock-1', timestamp: 1000 }) });
+  const got = await next(a.ws, 'message', (m) => m.id === 'clock-1');
+  assert.equal(got.timestamp, 1000);
+  assert.ok(typeof got.receivedAt === 'number');
+  assert.ok(got.receivedAt >= before && got.receivedAt <= Date.now() + 1000);
+
+  send(a.ws, { type: 'list_rooms' });
+  const rooms = await next(a.ws, 'rooms');
+  const summary = rooms.rooms.find((r) => r.id === roomId);
+  assert.equal(summary.lastActivity, got.receivedAt);
+  assert.ok(summary.messageCount >= 1);
+  a.ws.close();
+});
+
+test('typing is relayed to the other members only and is never stored', async () => {
+  const a = await joinAs('Ali');
+  const roomId = await createRoom(a);
+  send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
+  await next(a.ws, 'room_joined');
+
+  const b = await joinAs('Sara');
+  send(b.ws, { type: 'join_room', roomId, publicKey: b.publicKey });
+  await next(b.ws, 'room_joined');
+
+  send(a.ws, { type: 'typing', roomId });
+  const got = await next(b.ws, 'typing', (m) => m.byId === a.clientId);
+  assert.equal(got.name, 'Ali');
+
+  // Never written to the history: the next join sees nothing about it.
+  send(b.ws, { type: 'list_rooms' });
+  const rooms = await next(b.ws, 'rooms');
+  assert.equal(rooms.rooms.find((r) => r.id === roomId).messageCount, 0);
+  [a, b].forEach((x) => x.ws.close());
+});

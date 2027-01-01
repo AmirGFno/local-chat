@@ -185,6 +185,47 @@ class _ConfigScreenState extends State<ConfigScreen> {
                         value: app.saveFilesLocally,
                         onChanged: (v) => app.setSaveFilesLocally(v),
                       ),
+                      const SizedBox(height: 20),
+                      Text(S.t('notificationsTitle'), style: TextStyle(color: p.textMuted)),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        activeThumbColor: p.accent,
+                        title: Text(S.t('notificationsEnable'), style: TextStyle(color: p.text)),
+                        subtitle: Text(
+                          S.t('notificationsHint'),
+                          style: TextStyle(color: p.textMuted, fontSize: 12),
+                        ),
+                        value: app.notificationsEnabled,
+                        onChanged: (v) => app.setNotificationsEnabled(v),
+                      ),
+                      if (app.notificationsEnabled)
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          activeThumbColor: p.accent,
+                          title: Text(S.t('notificationsShowText'), style: TextStyle(color: p.text)),
+                          value: app.notificationsShowText,
+                          onChanged: (v) => app.setNotificationsShowText(v),
+                        ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        activeThumbColor: p.accent,
+                        title: Text(S.t('deliveryTicks'), style: TextStyle(color: p.text)),
+                        subtitle: Text(
+                          S.t('deliveryTicksHint'),
+                          style: TextStyle(color: p.textMuted, fontSize: 12),
+                        ),
+                        value: app.deliveryTicks,
+                        onChanged: (v) => app.setDeliveryTicks(v),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(S.t('advancedMode'), style: TextStyle(color: p.textMuted)),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        activeThumbColor: p.accent,
+                        title: Text(S.t('advancedModeHint'), style: TextStyle(color: p.text, fontSize: 13)),
+                        value: app.advancedMode,
+                        onChanged: (v) => app.setAdvancedMode(v),
+                      ),
                       const SizedBox(height: 24),
                       FilledButton(
                         onPressed: busy ? null : _submit,

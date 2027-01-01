@@ -11,7 +11,9 @@ import '../models/chat_item.dart';
 import '../models/room_icons.dart';
 import 'crypto_service.dart';
 import 'file_crypto.dart';
+import 'clock_sync.dart';
 import 'local_store.dart';
+import 'notifications.dart';
 import 'ws_service.dart';
 
 /// Whether this device has the room key yet.
@@ -216,6 +218,41 @@ class RoomController extends ChangeNotifier {
   /// Current unread count for this room (messages from others since last read).
   int unread = 0;
 
+  /// Called for every message that arrives from another device, once it is
+  /// decrypted. The app uses it for the unread badge and for notifications.
+  void Function(ChatItem item)? onMessageFromOther;
+
+  /// Called with the reference time of the newest message the user has read.
+  void Function(int readAt)? onRead;
+
+  /// Newest reference time counted as read in this room.
+  int lastReadAt = 0;
+
+  /// Name of a member who is typing right now, or null. Never stored.
+  String? typingName;
+  Timer? _typingTimer;
+
+  /// Sets (or clears) the "is typing" label and hides it again after a while,
+  /// so a member who closes the app never stays "typing" forever.
+  void _setTyping(String? name) {
+    _typingTimer?.cancel();
+    typingName = name;
+    if (name != null) {
+      _typingTimer = Timer(const Duration(seconds: 4), () {
+        if (_disposed) return;
+        typingName = null;
+        _changed();
+      });
+    }
+    _changed();
+  }
+
+  /// Tells the host that this device is typing. Cheap and never stored.
+  void notifyTyping() {
+    if (!canSend) return;
+    ws.send({'type': 'typing', 'roomId': roomId});
+  }
+
   final StreamController<RoomEvent> _events = StreamController<RoomEvent>.broadcast();
   final Random _random = Random.secure();
   StreamSubscription<Map<String, dynamic>>? _sub;
@@ -262,9 +299,11 @@ class RoomController extends ChangeNotifier {
       for (final raw in await store.readRoomKeys(roomId)) {
         _keys.add(_KeyEntry(SecretKey(base64Decode(raw)), raw));
       }
+      lastReadAt = await store.readLastRead(roomId);
       final saved = await store.readRecords(roomId);
       if (_disposed) return;
       await _merge(_parseRecords(saved), persist: false);
+      _recountUnread();
     } catch (_) {
       // Storage problems must not block joining: the chat starts empty.
     }
@@ -313,11 +352,9 @@ class RoomController extends ChangeNotifier {
     if (_disposed) return;
     final type = msg['type'];
     if (type == 'welcome') {
-      // Clock sync: the server's clock minus ours, kept for display/ordering.
-      final serverTime = msg['serverTime'];
-      if (serverTime is int) {
-        clockSkew = serverTime - DateTime.now().millisecondsSinceEpoch;
-      }
+      // Clock sync (see WsService.clockSkew): the host clock minus ours, used
+      // for display and ordering. Recomputed on every (re)connect.
+      clockSkew = ws.clockSkew.value;
       final ci = msg['colorIndex'];
       if (ci is int) colorIndex = ci;
       _changed();
@@ -366,6 +403,8 @@ class RoomController extends ChangeNotifier {
         _onReadReceipt(msg);
       case 'pin_updated':
         _onPinUpdated(msg);
+      case 'typing':
+        if (msg['byId'] != selfId) _setTyping(msg['name']?.toString() ?? S.t('someoneTyping'));
       case 'room_deleted':
         _close();
       case 'room_renamed':
@@ -759,14 +798,98 @@ class RoomController extends ChangeNotifier {
   Future<void> _merge(Iterable<ChatItem> incoming, {required bool persist}) async {
     final fresh = <ChatItem>[];
     for (final item in incoming) {
-      if (_ids.add(item.id)) fresh.add(item);
+      if (_ids.add(item.id)) {
+        _stamp(item);
+        fresh.add(item);
+      }
     }
     if (fresh.isEmpty) return;
     messages.addAll(fresh);
-    messages.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    _sortMessages();
     // Decrypt first: whether an item is a file is only known after decryption.
     await _decryptPending();
     if (persist) await _save(fresh);
+  }
+
+  /// Fills [ChatItem.receivedAt] when the host did not stamp the message (an
+  /// older host, or a message this device created before the echo arrived).
+  void _stamp(ChatItem item) {
+    if (item.receivedAt != null) return;
+    final skew = ws.clockSkew.value;
+    if (skew == 0 && clockSkew == 0) {
+      // No skew learned yet: the sender time is the best we have.
+      return;
+    }
+    item.receivedAt = ClockSync.referenceTime(
+      timestamp: item.timestamp,
+      skewMs: skew != 0 ? skew : clockSkew,
+      receivedAt: null,
+    );
+  }
+
+  /// Sorts by the reference (host) clock, so devices with different clocks still
+  /// see one order. Ties keep arrival order; the id makes it deterministic.
+  void _sortMessages() {
+    messages.sort((a, b) {
+      final byTime = ClockSync.compare(a: a.referenceTime, b: b.referenceTime);
+      return byTime != 0 ? byTime : a.id.compareTo(b.id);
+    });
+  }
+
+  /// Recomputes [unread] from the messages newer than the last read position.
+  void _recountUnread() {
+    if (lastReadAt <= 0) {
+      unread = 0;
+      return;
+    }
+    var count = 0;
+    for (final item in messages) {
+      if (item.state == ItemState.deleted) continue;
+      if (_isMine(item)) continue;
+      if (item.referenceTime > lastReadAt) count++;
+    }
+    unread = count;
+  }
+
+  /// True when this message was sent by this device.
+  bool _isMine(ChatItem item) {
+    final code = item.senderCode;
+    if (code != null && code.isNotEmpty && ws.userCode != null) return code == ws.userCode;
+    final me = selfId;
+    return me != null && item.senderId == me;
+  }
+
+  /// Marks every message up to [at] (reference clock) as read on this device.
+  /// The position is saved, so the badge stays cleared after a restart.
+  Future<void> markRead({int? at}) async {
+    final target = at ?? _newestReferenceTime();
+    if (target <= lastReadAt) {
+      if (unread != 0) {
+        unread = 0;
+        _changed();
+      }
+      return;
+    }
+    lastReadAt = target;
+    unread = 0;
+    try {
+      await store.writeLastRead(roomId, target);
+    } catch (_) {
+      // The badge is still cleared for this session.
+    }
+    onRead?.call(target);
+    _receiptForNewest();
+    _changed();
+  }
+
+  /// Reference time of the newest message here, or the current reference time
+  /// when the room is empty.
+  int _newestReferenceTime() {
+    var newest = 0;
+    for (final item in messages) {
+      if (item.referenceTime > newest) newest = item.referenceTime;
+    }
+    return newest > 0 ? newest : ws.referenceNow();
   }
 
   Future<void> _save(Iterable<ChatItem> items) {
@@ -827,15 +950,23 @@ class RoomController extends ChangeNotifier {
     final index = messages.indexWhere((m) => m.id == item.id);
     if (index >= 0) {
       final mine = messages[index];
+      // The echo carries the host clock: use it for ordering from now on.
+      if (item.receivedAt != null) mine.receivedAt = item.receivedAt;
       if (mine.sendStatus != null) {
         mine.sendStatus = SendStatus.sent;
         _sendTimers.remove(item.id)?.cancel();
         _save([mine]);
         _changed();
       }
+      _sortMessages();
       return;
     }
-    _merge([item], persist: true).then((_) => _changed());
+    _merge([item], persist: true).then((_) {
+      _recountUnread();
+      // Another device wrote this: the app may show a badge or a notification.
+      if (!_isMine(item)) onMessageFromOther?.call(item);
+      _changed();
+    });
   }
 
   Future<void> _decrypt(ChatItem item) async {
@@ -875,6 +1006,7 @@ class RoomController extends ChangeNotifier {
         item.caption = _captionOf(obj);
         if (obj['text'] is String) {
           item.text = obj['text'] as String;
+          _collectMentions(item);
           return;
         }
         final file = obj['file'];
@@ -899,6 +1031,32 @@ class RoomController extends ChangeNotifier {
       // Not a valid envelope: fall through to legacy plain text.
     }
     item.text = plain;
+    _collectMentions(item);
+  }
+
+  /// Names mentioned in the decrypted text (`@name`), matched against the
+  /// members of this room. Shown highlighted by the bubbles.
+  void _collectMentions(ChatItem item) {
+    final text = item.text;
+    if (text == null || !text.contains('@')) return;
+    final names = <String>{
+      for (final member in members.values)
+        if (member.name.trim().isNotEmpty) member.name.trim(),
+      if (name.trim().isNotEmpty) name.trim(),
+    };
+    item.mentions
+      ..clear()
+      ..addAll(mentionsIn(text, names));
+  }
+
+  /// True when [item] mentions this device's display name.
+  bool mentionsMe(ChatItem item) {
+    final myName = ws.name;
+    if (myName == null || myName.isEmpty) return false;
+    for (final mentioned in item.mentions) {
+      if (mentioned.toLowerCase() == myName.toLowerCase()) return true;
+    }
+    return false;
   }
 
   Future<void> _decryptPending() async {
@@ -1295,6 +1453,9 @@ class RoomController extends ChangeNotifier {
   Uint8List _randomBytes(int length) =>
       Uint8List.fromList(List<int>.generate(length, (_) => _random.nextInt(256)));
 
+  /// Reference time of this device, corrected to the host's clock.
+  int get referenceNow => ws.referenceNow();
+
   Future<void> _sendEnvelope(
     Map<String, dynamic> body, {
     ReplyRef? replyTo,
@@ -1414,14 +1575,35 @@ class RoomController extends ChangeNotifier {
     });
   }
 
-  /// Reports that the other side read a message. The host relays this only
-  /// to the sender, so it never reaches a third party.
+  /// Reports that this device read [item]. The host relays this only to the
+  /// sender, so it never reaches a third party.
   bool sendReadReceipt(ChatItem item) {
+    final target = item.senderId;
+    final me = selfId;
+    if (target.isEmpty || (me != null && target == me)) return false;
+    if (!members.containsKey(target)) return false;
+    if (_lastReceiptId == item.id) return false;
+    _lastReceiptId = item.id;
     return ws.send({
       'type': 'read_receipt',
       'roomId': roomId,
       'messageId': item.id,
+      'targetClientId': target,
     });
+  }
+
+  /// The last message this device told someone it had read.
+  String? _lastReceiptId;
+
+  /// Sends a receipt for the newest message from someone else, so their ticks
+  /// turn into "read". Only one receipt per message is sent.
+  void _receiptForNewest() {
+    for (final item in messages.reversed) {
+      if (!_isMine(item)) {
+        if (item.state == ItemState.ready) sendReadReceipt(item);
+        return;
+      }
+    }
   }
 
   /// Pins or unpins a message (only the sender or the room owner).
@@ -1878,6 +2060,7 @@ class RoomController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _typingTimer?.cancel();
     _keyTimeout?.cancel();
     _joinTimer?.cancel();
     _historyTimer?.cancel();

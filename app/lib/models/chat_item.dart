@@ -59,6 +59,7 @@ class ChatItem {
     this.avatarId,
     this.colorIndex = 0,
     this.forwarded = false,
+    this.receivedAt,
   });
 
   factory ChatItem.fromJson(Map<String, dynamic> json) {
@@ -74,6 +75,7 @@ class ChatItem {
       avatarId: json['avatarId'] as String?,
       colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
       forwarded: json['forwarded'] == true,
+      receivedAt: (json['receivedAt'] as num?)?.toInt(),
     )..transferId = json['transferId'] as String?;
   }
 
@@ -83,6 +85,7 @@ class ChatItem {
         'senderId': senderId,
         'senderName': senderName,
         'timestamp': timestamp,
+        if (receivedAt != null) 'receivedAt': receivedAt,
         'iv': iv,
         'ciphertext': ciphertext,
         'mac': mac,
@@ -100,6 +103,12 @@ class ChatItem {
   final String senderName;
   /// Not final: editing a message stores a new encrypted payload here.
   int timestamp;
+
+  /// Server clock when the host received the message. Null for messages from
+  /// older hosts (or saved before this field existed); the room controller then
+  /// fills it with the sender time corrected by the known clock skew, so every
+  /// message has one reference time for ordering and display.
+  int? receivedAt;
   String iv;
   String ciphertext;
   String mac;
@@ -148,7 +157,11 @@ class ChatItem {
   /// Progress of a chunked transfer still in progress (0..1). Null when none.
   double? transferProgress;
 
-  DateTime get localTime => DateTime.fromMillisecondsSinceEpoch(timestamp).toLocal();
+  /// Reference time of this message: the host clock when known, otherwise the
+  /// sender clock. This is what the chat displays and orders by.
+  int get referenceTime => receivedAt ?? timestamp;
+
+  DateTime get localTime => DateTime.fromMillisecondsSinceEpoch(referenceTime).toLocal();
 
   /// `HH:MM`, with Persian digits when the app language is Persian.
   String get timeLabel {
