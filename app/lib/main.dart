@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app/app_controller.dart';
@@ -18,6 +19,8 @@ import 'widgets/app_background.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Audio and video play inside the app (media_kit needs this before any player).
+  MediaKit.ensureInitialized();
   if (Platform.isWindows) {
     // No Windows title bar: the app header is the title bar (see WindowDragArea).
     await windowManager.ensureInitialized();

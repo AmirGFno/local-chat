@@ -1706,3 +1706,59 @@ test('a member who leaves the room leaves its lobbies too', async () => {
   guest.ws.close();
   owner.ws.close();
 });
+
+// ------------------------------------------------- guests: chat and files only
+
+test('a guest may chat and send files but cannot create or manage rooms', async () => {
+  const owner = await joinAs('Owner');
+  const roomId = await createRoom(owner);
+
+  const guest = await connect(URL, { origin: 'http://localhost' });
+  send(guest, { type: 'join', name: 'Web', publicKey: publicKey() });
+  await next(guest, 'welcome');
+  send(guest, { type: 'join_room', roomId, publicKey: publicKey() });
+  await next(guest, 'room_joined');
+
+  // No room of its own, no management: only chat (and files) for a guest.
+  send(guest, { type: 'create_room', name: 'guest room' });
+  assert.match((await next(guest, 'error')).message, /Guests/);
+  send(guest, { type: 'rename_room', roomId, ownerToken: 'x', newName: 'renamed' });
+  assert.match((await next(guest, 'error')).message, /Guests/);
+
+  // Chatting still works.
+  send(guest, { type: 'message', roomId, ...envelope() });
+  const echoed = await next(guest, 'message');
+  assert.equal(echoed.senderName, 'Web');
+  guest.close();
+  owner.ws.close();
+});
+
+test('members and messages carry the guest and owner badges', async () => {
+  const owner = await joinAs('Owner');
+  const roomId = await createRoom(owner);
+
+  const guest = await connect(URL, { origin: 'http://localhost' });
+  send(guest, { type: 'join', name: 'Web', publicKey: publicKey() });
+  await next(guest, 'welcome');
+  send(guest, { type: 'join_room', roomId, publicKey: publicKey() });
+  await next(guest, 'room_joined');
+
+  // The owner sees the guest as a guest in the member list.
+  const joined = await next(owner.ws, 'member_joined');
+  assert.equal(joined.member.isGuest, true);
+  assert.equal(joined.member.isOwner, false);
+
+  // A message from the guest is badged as a guest message.
+  send(guest, { type: 'message', roomId, ...envelope() });
+  const fromGuest = await next(owner.ws, 'message');
+  assert.equal(fromGuest.senderGuest, true);
+  assert.equal(fromGuest.senderOwner, false);
+
+  // A message from the owner is badged as the owner.
+  send(owner.ws, { type: 'message', roomId, ...envelope() });
+  const fromOwner = await next(owner.ws, 'message');
+  assert.equal(fromOwner.senderOwner, true);
+  assert.equal(fromOwner.senderGuest, false);
+  guest.close();
+  owner.ws.close();
+});

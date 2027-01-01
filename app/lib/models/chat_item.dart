@@ -61,6 +61,8 @@ class ChatItem {
     this.forwarded = false,
     this.receivedAt,
     this.encrypted = true,
+    this.senderGuest = false,
+    this.senderOwner = false,
   });
 
   factory ChatItem.fromJson(Map<String, dynamic> json) {
@@ -82,6 +84,8 @@ class ChatItem {
       forwarded: json['forwarded'] == true,
       receivedAt: (json['receivedAt'] as num?)?.toInt(),
       encrypted: !plain,
+      senderGuest: json['senderGuest'] == true,
+      senderOwner: json['senderOwner'] == true,
     )..transferId = json['transferId'] as String?;
     if (plain) {
       item
@@ -113,10 +117,15 @@ class ChatItem {
         'colorIndex': colorIndex,
         if (transferId != null) 'transferId': transferId,
         if (forwarded) 'forwarded': true,
+        // Badges are part of the record so saved history keeps them.
+        if (senderGuest) 'senderGuest': true,
+        if (senderOwner) 'senderOwner': true,
       };
 
   final String id;
-  final String senderId;
+  /// Not final: a message that waited offline is sealed again with the sender id
+  /// of the new session (the id is part of the encryption binding).
+  String senderId;
   /// The sender's permanent user code (null for messages from older apps).
   final String? senderCode;
   final String senderName;
@@ -139,6 +148,12 @@ class ChatItem {
   final String? avatarId;
   /// The sender's stable identity colour index (0 when the sender is unknown).
   final int colorIndex;
+
+  /// The sender is a browser guest: chat and files only, badged as a guest.
+  final bool senderGuest;
+
+  /// The sender was the room owner when the message was sent.
+  final bool senderOwner;
   /// True when this message is a forward of another message.
   final bool forwarded;
 
@@ -242,6 +257,12 @@ const Set<String> kTextExtensions = {
 
 /// Extensions shown as an image in the bubble and lightbox.
 const Set<String> kImageExtensions = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
+
+/// Audio the app plays inside itself (see MediaPlayerScreen).
+const Set<String> kAudioExtensions = {'mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wav', 'flac', 'weba'};
+
+/// Video the app plays inside itself.
+const Set<String> kVideoExtensions = {'mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', '3gp'};
 
 /// Human-readable size: `512 B`, `12.5 KB`, `1.00 MB` (Persian digits in fa).
 String formatFileSize(int bytes) {

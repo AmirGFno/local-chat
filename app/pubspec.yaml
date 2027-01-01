@@ -23,6 +23,10 @@ dependencies:
   window_manager: ^0.5.0
   # Windows/Linux/macOS drag & drop: files dropped on the window are sent.
   desktop_drop: ^0.5.0
+  # In-app audio and video playback with one API on Android and Windows.
+  media_kit: ^1.1.10
+  media_kit_video: ^1.2.4
+  media_kit_libs_video: ^1.0.4
 
 dev_dependencies:
   flutter_test:

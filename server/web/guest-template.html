@@ -185,12 +185,10 @@
   #room-view { flex: 1; min-height: 0; display: flex; }
   .chat-card { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 12px 12px; }
   .room-sub { font-size: 12.5px; color: var(--muted); }
-  .games { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; }
-  .games-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; }
-  .games-empty { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
-  .game-lobbies { list-style: none; margin: 6px 0 0; padding: 0; }
-  .game-lobbies li { font-size: 11.5px; color: var(--text); padding: 3px 0; border-top: 1px dashed var(--border); }
-  .game-lobbies li:first-child { border-top: 0; }
+  .guest-note { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+  .file-pick { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+  .who-badge { font-size: 11px; color: var(--muted); margin-inline-start: 4px; }
+  .file-link { color: inherit; text-decoration: underline; word-break: break-all; }
   .key-state { font-size: 12.5px; color: var(--muted); min-height: 1.2em; margin: 4px 2px 0; }
   .typing {
     display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted);
@@ -246,7 +244,8 @@
 </style>
 </head>
 <body>
-<div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+<!-- The guest page keeps the plain light/dark theme, so the drifting orbs of
+     the app are left out here. -->
 <div id="app">
   <header>
     <div class="brand">
@@ -276,10 +275,8 @@
           <strong id="rooms-title"></strong>
           <button id="refresh" class="btn ghost small" type="button"></button>
         </div>
-        <form id="create-form" class="row">
-          <input id="new-room" maxlength="60">
-          <button id="create" class="btn" type="submit"></button>
-        </form>
+        <!-- A guest cannot create a room: chat and files only. -->
+        <div id="guest-note" class="guest-note"></div>
       </div>
       <div class="card">
         <ul id="room-list"></ul>
@@ -296,21 +293,17 @@
           <button id="leave" class="btn ghost small" type="button"></button>
         </div>
         <div id="key-state" class="key-state"></div>
-        <!-- Games: the guest page ships no games yet, so this is the empty state
-             plus the lobbies of this room, kept in step by the host. -->
-        <div id="games" class="games">
-          <div class="games-head">
-            <span class="games-title">🎮</span>
-            <span id="games-title-text" class="games-title-text"></span>
-          </div>
-          <div id="games-empty" class="games-empty"></div>
-          <ul id="game-lobbies" class="game-lobbies"></ul>
-        </div>
         <div id="typing" class="typing" hidden></div>
         <ul id="messages"></ul>
         <form id="send-form">
           <input id="text" maxlength="4000" autocomplete="off">
           <button id="send" class="btn" type="submit"></button>
+          <!-- Guests may send files too; the bytes are encrypted with the room
+               key before they leave the page. -->
+          <label id="pick-file" class="btn ghost small file-pick" for="file">
+            <span aria-hidden="true">📎</span>
+          </label>
+          <input id="file" type="file" hidden>
         </form>
       </div>
     </section>

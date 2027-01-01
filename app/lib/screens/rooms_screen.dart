@@ -214,6 +214,7 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
       case 'leave':
         // Leaving only removes the room and its local copy from this device.
         await _app.store.deleteRoom(id);
+        await _app.outbox.clear(id);
         await _app.unread.forget(id);
         if (mounted) {
           setState(() => _rooms.removeWhere((r) => r['id'] == id));
@@ -233,6 +234,7 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
         if (ok == true) {
           _app.ws.send({'type': 'delete_room', 'roomId': id, 'ownerToken': token});
           await _app.store.deleteRoom(id);
+          await _app.outbox.clear(id);
         }
       case 'clearHistory':
         final clear = await showDialog<bool>(

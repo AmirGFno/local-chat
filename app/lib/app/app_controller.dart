@@ -8,6 +8,7 @@ import '../services/crypto_service.dart';
 import '../services/host_address.dart';
 import '../services/local_host.dart';
 import '../services/local_store.dart';
+import '../services/outbox_store.dart';
 import '../services/notifications.dart';
 import '../services/unread_tracker.dart';
 import '../services/settings_store.dart';
@@ -45,6 +46,9 @@ class AppController extends ChangeNotifier {
   final CryptoService crypto = CryptoService();
   /// Room keys and local history on this device.
   final LocalStore store = LocalStore();
+
+  /// The offline queue of every room, encrypted with this device's key.
+  final OutboxStore outbox = OutboxStore();
   final LocalHost localHost = LocalHost();
   final SettingsStore _store = SettingsStore();
 

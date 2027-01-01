@@ -162,6 +162,9 @@ class _Client {
 
 /// Management commands a browser guest may not send (same list as server/index.js).
 const Set<String> _guestBlockedTypes = {
+  // A guest may chat and send files, nothing else: no room of its own, no
+  // management, no rules of a room.
+  'create_room',
   'delete_room',
   'set_room_settings',
   'rename_room',
@@ -201,7 +204,7 @@ const String kGuestPageMissingHtml = '''
 
 class _Member {
   _Member(this.clientId, this.name, this.publicKey,
-      {this.userCode, this.avatarId, this.colorIndex = 0});
+      {this.userCode, this.avatarId, this.colorIndex = 0, this.guest = false});
 
   final String clientId;
   final String name;
@@ -209,6 +212,8 @@ class _Member {
   final String? userCode;
   final String? avatarId;
   final int colorIndex;
+  /// A browser connection: chat and files only, badged as a guest.
+  final bool guest;
 }
 
 class _Transfer {
@@ -997,6 +1002,9 @@ class ChatServer {
           'senderCode': client.userCode,
           'avatarId': client.avatarId,
           'colorIndex': client.colorIndex,
+          // Badges travel with the message so old history keeps them.
+          'senderGuest': client.browser,
+          'senderOwner': room.ownerId == client.id,
           'timestamp': timestamp,
           'receivedAt': DateTime.now().millisecondsSinceEpoch,
           'iv': data['iv'],
@@ -1062,6 +1070,7 @@ class ChatServer {
     room.members[client.id] = _Member(
       client.id, client.name!, client.publicKey!,
       userCode: client.userCode, avatarId: client.avatarId, colorIndex: client.colorIndex,
+      guest: client.browser,
     );
     client.roomId = room.id;
     _send(client, {
@@ -1099,7 +1108,8 @@ class ChatServer {
       final member = room.members[client.id];
       if (member != null) {
         room.members[client.id] = _Member(member.clientId, member.name, data['publicKey'] as String,
-          userCode: client.userCode, avatarId: client.avatarId, colorIndex: client.colorIndex);
+          userCode: client.userCode, avatarId: client.avatarId, colorIndex: client.colorIndex,
+          guest: client.browser);
       }
       final holder = room.ownerId == client.id && room.members.length == 1
           ? null
@@ -1111,7 +1121,9 @@ class ChatServer {
 
     final keyHolderId = _keyHolderFor(room, client.id);
     final member = _Member(client.id, client.name!, data['publicKey'] as String,
-      userCode: client.userCode, avatarId: client.avatarId, colorIndex: client.colorIndex);
+      userCode: client.userCode, avatarId: client.avatarId, colorIndex: client.colorIndex,
+      // A browser connection is a guest: the clients show a badge for it.
+      guest: client.browser);
     room.members[client.id] = member;
     client.roomId = room.id;
 
@@ -1604,6 +1616,8 @@ class ChatServer {
         'userCode': member.userCode,
         'avatarId': member.avatarId,
         'colorIndex': member.colorIndex,
+        // Two different badges: a guest and the room owner.
+        'isGuest': member.guest,
       };
 
   Map<String, dynamic> _roomJoinedPayload(_Room room, String? keyHolderId, bool isOwner) => {

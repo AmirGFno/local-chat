@@ -141,8 +141,10 @@ function saveTombstones(file, ids) {
 
 // Management commands a browser guest may not send (see the guest page).
 const GUEST_BLOCKED_TYPES = new Set([
-  'delete_room', 'set_room_settings', 'rename_room', 'kick_member', 'delete_message',
-  'set_room_password', 'clear_room_password',
+  // A guest may chat and send files, nothing else: no room of its own, no
+  // management, no rules of a room.
+  'create_room', 'delete_room', 'set_room_settings', 'rename_room', 'kick_member',
+  'delete_message', 'set_room_password', 'clear_room_password',
 ]);
 
 // The guest page is built from server/web by scripts/build-guest-page.js.
@@ -415,6 +417,9 @@ function normalizeAvatarId(value) {
       userCode: member.userCode ?? null,
       avatarId: member.avatarId ?? null,
       colorIndex: member.colorIndex ?? pickColorIndex(member.clientId),
+      // Two different badges: a guest (browser, chat and files only) and the
+      // room owner (the one who manages the room).
+      isGuest: member.guest === true,
     };
   }
 
@@ -752,6 +757,7 @@ function normalizeAvatarId(value) {
             userCode: client.userCode,
             avatarId: client.avatarId,
             colorIndex: client.colorIndex,
+            guest: client.browser === true,
           });
           client.roomId = room.id;
           return send(ws, {
@@ -805,6 +811,8 @@ function normalizeAvatarId(value) {
             clientId, name: client.name, publicKey: data.publicKey,
             userCode: client.userCode, avatarId: client.avatarId,
             colorIndex: client.colorIndex,
+            // A browser connection is a guest: the clients show a badge for it.
+            guest: client.browser === true,
           };
           room.members.set(clientId, member);
           client.roomId = room.id;
@@ -1139,6 +1147,9 @@ function normalizeAvatarId(value) {
             senderCode: client.userCode,
             avatarId: client.avatarId ?? null,
             colorIndex: client.colorIndex,
+            // Badges travel with the message so old history keeps them.
+            senderGuest: client.browser === true,
+            senderOwner: room.ownerId === clientId,
             timestamp: data.timestamp,
             // receivedAt is the server clock: clients order and display by it,
             // so devices with different clocks still see one order.
