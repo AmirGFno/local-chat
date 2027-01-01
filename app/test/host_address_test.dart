@@ -80,12 +80,14 @@ void main() {
       expect(check.target, 'ws://192.168.1.5:8080');
     });
 
-    test('an empty address blocks with the platform default', () {
+    test('an empty address blocks with this device address as the suggestion', () {
       final check = HostAddress.check('', lanIp: '192.168.1.5');
       expect(check.issue, HostIssue.empty);
       expect(check.isBlocking, isTrue);
       expect(check.target, isNull);
-      expect(check.suggestion, 'ws://127.0.0.1:8080');
+      expect(check.suggestion, 'ws://192.168.1.5:8080');
+      // No LAN address (offline): loopback, never a made-up IP.
+      expect(HostAddress.check('', lanIp: null).suggestion, 'ws://127.0.0.1:8080');
     });
 
     test('the wrong port from the report is a hint with the fix', () {
