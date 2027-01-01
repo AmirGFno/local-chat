@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/app_controller.dart';
 import '../i18n/strings.dart';
 import '../models/game_lobby.dart';
 import '../services/game_lobby_controller.dart';
