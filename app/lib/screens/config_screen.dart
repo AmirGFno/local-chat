@@ -816,7 +816,6 @@ class _AvatarPickerDialog extends StatelessWidget {
                         ),
                   ),
                 ),
-              ),
             );
           },
         ),
