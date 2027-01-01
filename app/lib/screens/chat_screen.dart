@@ -1202,7 +1202,6 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final p = app.palette;
-    final me = app.ws.clientId;
 
     // The connection dropped while we were in the room: go back.
     if (app.phase != Phase.connected) {
