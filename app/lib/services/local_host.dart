@@ -54,9 +54,10 @@ class LocalHost {
   int? activePort;
 
   /// Windows: the Node host this app started, as raw Win32 handles (the child
-  /// is spawned with CREATE_NO_WINDOW, so there is no dart:io Process).
-  Uint64 _winProcess = 0;
-  Uint64 _winThread = 0;
+  /// is spawned with CREATE_NO_WINDOW, so there is no dart:io Process). A
+  /// handle of 0 means "no process".
+  int _winProcess = 0;
+  int _winThread = 0;
   int _winPid = 0;
   ChatServer? _androidServer;
   RandomAccessFile? _lock;
@@ -322,7 +323,7 @@ class LocalHost {
   }
 
   /// True while the Win32 process handle refers to a running process.
-  bool _processAlive(Uint64 handle) {
+  bool _processAlive(int handle) {
     if (handle == 0) return false;
     final wait = _Win32.waitForSingleObject(handle, 0);
     // WAIT_TIMEOUT (0x102) means the process is still running.
@@ -335,7 +336,10 @@ class LocalHost {
       if (!file.existsSync()) return '';
       const lines = 10;
       final all = file.readAsStringSync().split('\n');
-      final tail = all.where((l) => l.trim().isNotEmpty).takeLast(lines).toList();
+      final tail = all
+          .where((l) => l.trim().isNotEmpty)
+          .toList()
+          .takeLast(lines);
       return tail.join('\n');
     } catch (_) {
       return '';
@@ -544,7 +548,7 @@ class _Win32 {
   static final _TerminateProcess _terminateProcess =
       _lib.lookupFunction<_TerminateProcess, _TerminateProcess>('TerminateProcess');
 
-  static Uint64 openFile(String path) {
+  static int openFile(String path) {
     final u16 = _toUtf16(path);
     final handle = _createFile(
       u16.ptr,
@@ -555,52 +559,54 @@ class _Win32 {
       0x80, // FILE_ATTRIBUTE_NORMAL
       0,
     );
-    malloc.free(u16);
+    // u16 is a plain Uint16List (not malloc memory): the GC collects it.
     // INVALID_HANDLE_VALUE (-1) means the file could not be opened.
     return handle == 0xFFFFFFFFFFFFFFFF ? 0 : handle;
   }
 
-  static bool setInherit(Uint64 handle) =>
+  static bool setInherit(int handle) =>
       _setHandleInformation(handle, 1, 1) != 0;
 
-  static bool closeHandle(Uint64 handle) => _closeHandle(handle) != 0;
+  static bool closeHandle(int handle) => _closeHandle(handle) != 0;
 
-  static Uint32 waitForSingleObject(Uint64 handle, Uint32 ms) =>
+  static int waitForSingleObject(int handle, int ms) =>
       _waitForSingleObject(handle, ms);
 
-  static Uint32 getLastError() => _getLastError();
+  static int getLastError() => _getLastError();
 
-  static bool terminate(Uint64 handle, int code) =>
+  static bool terminateProcess(int handle, int code) =>
       _terminateProcess(handle, code) != 0;
 }
 
-/// Win32 types and signatures used above.
-typedef _CreateProcessW = Uint32 Function(
+/// Win32 types and signatures used above. Handles and numeric values are
+/// plain `int` (the platform native int, 64-bit on Windows), which dart:ffi
+/// accepts in function signatures.
+typedef _CreateProcessW = int Function(
   Pointer<Uint16> applicationName,
   Pointer<Uint16> commandLine,
   Pointer<Void> processAttributes,
   Pointer<Void> threadAttributes,
-  Uint32 inheritHandles,
-  Uint32 creationFlags,
+  int inheritHandles,
+  int creationFlags,
   Pointer<Uint16> environment,
   Pointer<Uint16> currentDirectory,
   Pointer<_StartupInfoW> startupInfo,
   Pointer<_ProcessInfo> processInfo,
 );
-typedef _CreateFileW = Uint64 Function(
+typedef _CreateFileW = int Function(
   Pointer<Uint16> fileName,
-  Uint32 desiredAccess,
-  Uint32 shareFlags,
+  int desiredAccess,
+  int shareFlags,
   Pointer<Void> securityAttributes,
-  Uint32 creationDisposition,
-  Uint32 flagsAndAttributes,
-  Uint64 templateFile,
+  int creationDisposition,
+  int flagsAndAttributes,
+  int templateFile,
 );
-typedef _SetHandleInformation = Uint32 Function(Uint64 handle, Uint32 flags, Uint32 values);
-typedef _CloseHandle = Uint32 Function(Uint64 handle);
-typedef _WaitForSingleObject = Uint32 Function(Uint64 handle, Uint32 milliseconds);
-typedef _GetLastError = Uint32 Function();
-typedef _TerminateProcess = Uint32 Function(Uint64 handle, Uint32 exitCode);
+typedef _SetHandleInformation = int Function(int handle, int flags, int values);
+typedef _CloseHandle = int Function(int handle);
+typedef _WaitForSingleObject = int Function(int handle, int milliseconds);
+typedef _GetLastError = int Function();
+typedef _TerminateProcess = int Function(int handle, int exitCode);
 
 class _StartupInfoW extends Struct {
   @Uint32() external int cb;
@@ -623,7 +629,7 @@ class _ProcessInfo extends Struct {
 
 /// Outcome of a Win32 process creation. [errorCode] is 0 on success; on
 /// failure it holds the Win32 error code of the failed CreateProcess call.
-record _SpawnOutcome(Uint64 process, Uint64 thread, int pid, int errorCode) {}
+record _SpawnOutcome(int process, int thread, int pid, int errorCode) {}
 
 /// Starts a Windows child process with `CREATE_NO_WINDOW`, so no console
 /// window opens or flickers. stdout/stderr are redirected to files, which
