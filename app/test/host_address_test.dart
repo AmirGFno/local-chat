@@ -120,10 +120,10 @@ void main() {
       expect(check.suggestion, 'ws://192.168.1.103:8080');
     });
 
-    test('the old-IP warning keeps the port of the saved address', () {
+    test('an old IP with a wrong port suggests both fixes at once', () {
       final check = HostAddress.check('ws://192.168.1.99:7652', lanIp: '192.168.1.103', isWindows: false);
       expect(check.issue, HostIssue.staleIp);
-      expect(check.suggestion, 'ws://192.168.1.103:7652');
+      expect(check.suggestion, 'ws://192.168.1.103:8080');
     });
 
     test('no warning when the current IP is unknown or is not a LAN IP', () {
