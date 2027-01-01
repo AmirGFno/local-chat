@@ -148,11 +148,7 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
         // Only the creator gets this reply, so open the new room right away.
         final room = msg['room'] as Map<String, dynamic>;
         if (_app.ws.restoringRooms.contains(room['id'])) break;
-        _openRoom(
-          room['id'] as String,
-          room['name'] as String,
-          password: room['hasPassword'] == true ? null : null,
-        );
+        _openRoom(room['id'] as String, room['name'] as String);
       case 'error':
         _snack(msg['message']?.toString() ?? '');
     }
@@ -409,9 +405,36 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
                               color: p.text,
                             ),
                           ),
-                          subtitle: Text(
-                            room['local'] == true ? S.t('notOnServer') : S.t('members', {'n': '$count'}),
-                            style: TextStyle(color: p.textMuted, fontSize: 12.5),
+                          subtitle: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  room['local'] == true
+                                      ? S.t('notOnServer')
+                                      : S.t('members', {'n': '$count'}),
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: p.textMuted, fontSize: 12.5),
+                                ),
+                              ),
+                              // Password (who may join) and encryption (who can
+                              // read) get different icons on purpose.
+                              if (room['hasPassword'] == true) ...[
+                                const SizedBox(width: 6),
+                                _RoomFlag(
+                                  icon: Icons.key_outlined,
+                                  label: S.t('roomPasswordProtected'),
+                                  color: p.textMuted,
+                                ),
+                              ],
+                              if (room['encryptionEnabled'] == false) ...[
+                                const SizedBox(width: 6),
+                                _RoomFlag(
+                                  icon: Icons.lock_open,
+                                  label: S.t('roomEncryptionOff'),
+                                  color: p.danger,
+                                ),
+                              ],
+                            ],
                           ),
                           trailing: PopupMenuButton<String>(
                             tooltip: S.t('menuMore'),
