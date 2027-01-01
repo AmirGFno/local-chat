@@ -435,9 +435,11 @@ class _AvatarShapePainter extends CustomPainter {
 
   void _moon(Canvas c, double cx, double cy, double r, Paint p) {
     final path = Path();
-    path.addArc(Rect.fromCenter(center: Offset(cx, cy), width: r * 1.4, height: r * 1.4),
+    // Path.addArc takes three arguments; arcTo is the variant with the
+    // forceMoveTo flag the crescent shape needs.
+    path.arcTo(Rect.fromCenter(center: Offset(cx, cy), width: r * 1.4, height: r * 1.4),
         -math.pi / 2, math.pi * 1.5, false);
-    path.addArc(Rect.fromCenter(center: Offset(cx + r * 0.35, cy), width: r * 1.1, height: r * 1.4),
+    path.arcTo(Rect.fromCenter(center: Offset(cx + r * 0.35, cy), width: r * 1.1, height: r * 1.4),
         -math.pi / 2, math.pi * 1.5, true);
     c.drawPath(path, p);
   }
