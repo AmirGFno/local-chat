@@ -130,7 +130,7 @@
   function status(text, bad) {
     var s = $('status');
     s.textContent = text;
-    s.className = bad ? 'status bad' : 'status';
+    s.className = bad ? 'status-pill bad' : 'status-pill';
   }
   // A notice is a line in the conversation (someone joined, left, ...).
   function notice(text) {
@@ -270,7 +270,9 @@
     if (!list.length) box.appendChild(el('li', 'empty', T.noRooms));
     list.forEach(function (r) {
       var li = el('li', 'room');
-      var info = el('div', 'room-info');
+      var avatar = el('div', 'room-avatar', (r.name || '?').trim().charAt(0).toUpperCase());
+      li.appendChild(avatar);
+      var info = el('div', 'room-info grow');
       info.appendChild(el('div', 'room-name', r.name));
       info.appendChild(el('div', 'room-meta', (r.memberCount || 0) + ' ' + T.members));
       li.appendChild(info);

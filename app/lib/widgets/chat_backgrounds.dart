@@ -1,4 +1,4 @@
-import 'dart:math';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -13,8 +13,10 @@ const List<String> kBluePinkBackgrounds = ['gradient', 'shapes', 'dots', 'grid',
 const List<String> kMonoBackgrounds = ['grid', 'dots', 'plain'];
 /// Normal dark: calm patterns in the slate and sky-blue palette.
 const List<String> kNormalDarkBackgrounds = ['dots', 'grid', 'gradient', 'shapes', 'plain'];
-/// Glass: the gradient is the background already, so patterns are optional.
-const List<String> kGlassBackgrounds = ['plain', 'dots', 'shapes'];
+/// Glass: the aurora gradient with drifting light orbs is the signature look
+/// (there has to be something behind a panel for the blur to show), with a few
+/// quieter options.
+const List<String> kGlassBackgrounds = ['aurora', 'plain', 'dots', 'shapes'];
 
 /// Light neon: thin cyan and violet line patterns on cream.
 const List<String> kNeonLightBackgrounds = ['circuit', 'grid', 'dots', 'plain'];
@@ -57,7 +59,7 @@ class ChatBackground extends StatefulWidget {
   final Widget child;
 
   static bool isAnimated(String id) =>
-      id == 'matrix' || id == 'scanline' || id == 'particles' || id == 'circuit';
+      id == 'matrix' || id == 'scanline' || id == 'particles' || id == 'circuit' || id == 'aurora';
 
   @override
   State<ChatBackground> createState() => _ChatBackgroundState();
@@ -166,9 +168,86 @@ class _ChatBackgroundPainter extends CustomPainter {
         _tgGradient(canvas, size, 330);
       case 'tg_shapes':
         _tgShapes(canvas, size);
+      case 'aurora':
+        _aurora(canvas, size);
       default:
         break; // plain
     }
+  }
+
+  /// Aurora: blue, violet and pink light drifting behind the panels, plus a
+  /// faint grain so the blurred surfaces have something to pick up. This is what
+  /// makes the glass theme look like glass instead of flat translucency.
+  void _aurora(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final t = _clock.value * 2 * math.pi;
+    final colors = palette.backgroundGradient ??
+        [palette.accent, palette.accentSoft, palette.bg];
+    final short = size.shortestSide;
+
+    // Three slow orbits: each orb keeps its own phase and radius.
+    final orbs = <({Offset center, double radius, Color color, double alpha})>[
+      (
+        center: Offset(
+          size.width * (0.24 + 0.16 * math.sin(t)),
+          size.height * (0.22 + 0.10 * math.cos(t * 0.8)),
+        ),
+        radius: short * 0.62,
+        color: colors[0],
+        alpha: 0.55,
+      ),
+      (
+        center: Offset(
+          size.width * (0.78 + 0.12 * math.cos(t * 0.7)),
+          size.height * (0.34 + 0.12 * math.sin(t * 0.9)),
+        ),
+        radius: short * 0.55,
+        color: colors[(colors.length > 1 ? 1 : 0)],
+        alpha: 0.45,
+      ),
+      (
+        center: Offset(
+          size.width * (0.5 + 0.22 * math.sin(t * 0.55 + 1.7)),
+          size.height * (0.82 + 0.10 * math.cos(t * 0.6)),
+        ),
+        radius: short * 0.7,
+        color: colors[(colors.length > 2 ? 2 : 0)],
+        alpha: 0.42,
+      ),
+      if (colors.length > 3)
+        (
+          center: Offset(
+            size.width * (0.88 + 0.08 * math.sin(t * 0.5 + 0.6)),
+            size.height * (0.76 + 0.08 * math.cos(t * 0.65)),
+          ),
+          radius: short * 0.45,
+          color: colors[3],
+          alpha: 0.35,
+        ),
+    ];
+    for (final orb in orbs) {
+      canvas.drawCircle(
+        orb.center,
+        orb.radius,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [orb.color.withValues(alpha: orb.alpha), orb.color.withValues(alpha: 0)],
+          ).createShader(Rect.fromCircle(center: orb.center, radius: orb.radius)),
+      );
+    }
+    // A light wash from the top keeps white text/panel borders readable.
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white.withValues(alpha: palette.dark ? 0.04 : 0.22),
+            Colors.white.withValues(alpha: 0),
+          ],
+        ).createShader(rect),
+    );
   }
 
   /// Telegram-style soft gradient: two fading radial washes over the base
@@ -200,7 +279,7 @@ class _ChatBackgroundPainter extends CustomPainter {
 
   /// Faded Telegram geometry: a few soft circles and rounded squares.
   void _tgShapes(Canvas canvas, Size size) {
-    final r = Random(91);
+    final r = math.Random(91);
     final paint = Paint()..color = palette.accent.withValues(alpha: 0.07);
     final paintSoft = Paint()..color = palette.accentSoft.withValues(alpha: 0.10);
     for (var i = 0; i < 7; i++) {
@@ -264,7 +343,7 @@ class _ChatBackgroundPainter extends CustomPainter {
     final t = _clock.value;
     final cols = (size.width / colW).ceil();
     for (var i = 0; i < cols; i++) {
-      final r = Random(i * 97 + 3);
+      final r = math.Random(i * 97 + 3);
       final speed = 0.25 + r.nextDouble() * 0.5; // screens per cycle
       final offset = r.nextDouble();
       final period = size.height + 200;
@@ -309,7 +388,7 @@ class _ChatBackgroundPainter extends CustomPainter {
   /// Circuit: fixed traces with light pulses running along them. The pulses use
   /// whole-number speeds, so the 30 s loop of the clock repeats seamlessly.
   void _circuit(Canvas canvas, Size size) {
-    final r = Random(11);
+    final r = math.Random(11);
     final t = _clock.value;
     final line = Paint()
       ..color = palette.accent.withValues(alpha: 0.18)
@@ -370,7 +449,7 @@ class _ChatBackgroundPainter extends CustomPainter {
     final t = _clock.value;
     final paint = Paint();
     for (var i = 0; i < 70; i++) {
-      final r = Random(i * 31 + 5);
+      final r = math.Random(i * 31 + 5);
       final x = r.nextDouble() * size.width;
       final speed = 0.3 + r.nextDouble() * 0.7;
       final phase = r.nextDouble();
@@ -424,7 +503,7 @@ class _ChatBackgroundPainter extends CustomPainter {
   }
 
   void _shapes(Canvas canvas, Size size) {
-    final r = Random(21);
+    final r = math.Random(21);
     final paint = Paint()..color = palette.accent.withValues(alpha: 0.06);
     for (var i = 0; i < 9; i++) {
       final center = Offset(r.nextDouble() * size.width, r.nextDouble() * size.height);
@@ -444,7 +523,7 @@ class _ChatBackgroundPainter extends CustomPainter {
   }
 
   void _paper(Canvas canvas, Size size) {
-    final r = Random(5);
+    final r = math.Random(5);
     final paint = Paint()..color = palette.textMuted.withValues(alpha: 0.05);
     final count = (size.width * size.height / 900).clamp(0, 2500).toInt();
     for (var i = 0; i < count; i++) {

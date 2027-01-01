@@ -7,6 +7,8 @@ import '../i18n/strings.dart';
 import '../services/crypto_service.dart';
 import '../services/local_host.dart';
 import '../services/local_store.dart';
+import '../services/notifications.dart';
+import '../services/unread_tracker.dart';
 import '../services/settings_store.dart';
 import '../services/ws_service.dart';
 import '../theme/palette.dart';
@@ -43,6 +45,25 @@ class AppController extends ChangeNotifier {
   final LocalStore store = LocalStore();
   final LocalHost localHost = LocalHost();
   final SettingsStore _store = SettingsStore();
+
+  /// New-message notifications (Android system notification, desktop banner).
+  final NotificationService notifications = NotificationService();
+
+  /// Unread badges per room, kept next to the read position of every room.
+  late final UnreadTracker unread = UnreadTracker(store);
+
+  /// Settings: notifications on/off and whether the decrypted text may appear.
+  bool notificationsEnabled = true;
+  bool notificationsShowText = false;
+
+  /// Advanced mode: shows technical identifiers. Off by default.
+  bool advancedMode = false;
+
+  /// Show delivered/read ticks on own messages.
+  bool deliveryTicks = true;
+
+  /// True while the app window has focus (desktop) or is in the foreground.
+  bool appFocused = true;
 
   Phase phase = Phase.loading;
 
@@ -119,7 +140,7 @@ class AppController extends ChangeNotifier {
       case 'neonlight':
         return 'circuit';
       case 'glass':
-        return 'plain';
+        return 'aurora';
       case 'telegram':
         return 'tg_blue';
       default:
@@ -145,6 +166,17 @@ class AppController extends ChangeNotifier {
     }
     host = saved.host;
     name = saved.name;
+    notificationsEnabled = await _store.loadNotificationsEnabled();
+    notificationsShowText = await _store.loadNotificationsShowText();
+    advancedMode = await _store.loadAdvancedMode();
+    deliveryTicks = await _store.loadDeliveryTicks();
+    // The clock offset of the last session: correct ordering also offline,
+    // until the next welcome re-measures it.
+    ws.restoreSkew(await _store.loadClockSkew());
+    ws.clockSkew.addListener(_onSkewChanged);
+    unread.selfCode = userCode;
+    await notifications.init();
+    NotificationService.bannerHandler = (notification) => showBanner(notification);
     ws.status.addListener(_onWsStatus);
 
     try {
@@ -155,6 +187,12 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+
+    final known = await store.knownRooms().catchError((_) => <String, String>{});
+    unread.selfCode = userCode;
+    unread.selfId = ws.clientId;
+    await unread.load(known.keys);
+    unread.addListener(_onUnreadChanged);
 
     hostEnabled = await _store.loadPhoneHost();
     if (hostEnabled && LocalHost.isAndroid) {
@@ -182,7 +220,7 @@ class AppController extends ChangeNotifier {
 
   /// Address other devices should use to reach this machine's server.
   /// The address exists only while this device hosts the chat. Same rule on
-  /// Windows and Android: ws://<Wi-Fi IP>:<port>.
+  /// Windows and Android: `ws://<Wi-Fi IP>:<port>`.
   Future<void> _refreshLocalAddress() async {
     if (!LocalHost.supported) return;
     final port = hostPort;
@@ -412,6 +450,89 @@ class AppController extends ChangeNotifier {
     return hostError;
   }
 
+  // ------------------------------------------------- notifications, unread
+
+  /// The desktop banner is shown by the widget tree; this forwards it.
+  void Function(AppNotification notification)? bannerSink;
+
+  void showBanner(AppNotification notification) => bannerSink?.call(notification);
+
+  void _onSkewChanged() {
+    unawaited(_store.saveClockSkew(ws.clockSkew.value).catchError((_) {}));
+  }
+
+  void _onUnreadChanged() => notifyListeners();
+
+  /// Marks every message up to [readAt] as read, so the badge clears and the
+  /// position survives a restart.
+  Future<void> markRoomRead(String roomId, int readAt) async {
+    await unread.markRead(roomId, readAt);
+    await notifications.clear();
+  }
+
+  /// Called for a message that arrived from another device: a badge and, when
+  /// the user allowed them, a notification.
+  void onMessageFromOther({
+    required String roomId,
+    required String roomName,
+    required String senderName,
+    required String? text,
+    required bool mentioned,
+    required bool roomVisible,
+  }) {
+    unread.noteMessage(roomId, mentioned: mentioned);
+    if (!notificationsEnabled) return;
+    // Nothing to announce while the user is looking at that very room.
+    if (roomVisible && appFocused) return;
+    final title = roomName.trim().isEmpty ? S.t('appTitle') : roomName;
+    final body = mentioned
+        ? S.t('notificationMention', {'name': senderName})
+        : S.t('notificationNewMessage');
+    final shown = notificationsShowText && text != null && text.trim().isNotEmpty
+        ? '${S.t('notificationFrom', {'name': senderName})}: ${_shorten(text.trim(), 120)}'
+        : body;
+    unawaited(notifications.show(AppNotification(
+      title: title,
+      body: shown,
+      roomId: roomId,
+      roomName: roomName,
+    )));
+  }
+
+  static String _shorten(String text, int max) =>
+      text.length <= max ? text : '${text.substring(0, max)}…';
+
+  /// Name of a room this device knows, or the id when it is unknown.
+  Future<String> knownRoomName(String roomId) async {
+    final known = await store.knownRooms().catchError((_) => <String, String>{});
+    return known[roomId] ?? roomId;
+  }
+
+  Future<void> setNotificationsEnabled(bool value) async {
+    notificationsEnabled = value;
+    await _store.saveNotificationsEnabled(value);
+    if (!value) await notifications.clear();
+    notifyListeners();
+  }
+
+  Future<void> setNotificationsShowText(bool value) async {
+    notificationsShowText = value;
+    await _store.saveNotificationsShowText(value);
+    notifyListeners();
+  }
+
+  Future<void> setAdvancedMode(bool value) async {
+    advancedMode = value;
+    await _store.saveAdvancedMode(value);
+    notifyListeners();
+  }
+
+  Future<void> setDeliveryTicks(bool value) async {
+    deliveryTicks = value;
+    await _store.saveDeliveryTicks(value);
+    notifyListeners();
+  }
+
   Future<void> setTheme(String value) async {
     theme = value;
     await _store.saveTheme(value);
@@ -446,6 +567,9 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     ws.status.removeListener(_onWsStatus);
+    ws.clockSkew.removeListener(_onSkewChanged);
+    unread.removeListener(_onUnreadChanged);
+    unread.dispose();
     _stopWatchingHostAddress();
     ws.disconnect();
     // Closing the app ends the Node host this device started, so the next

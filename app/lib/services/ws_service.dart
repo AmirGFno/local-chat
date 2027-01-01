@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../i18n/strings.dart';
+import 'clock_sync.dart';
 
 /// Connection state of the chat host.
 enum ConnStatus { disconnected, connecting, connected }
@@ -40,6 +41,31 @@ class WsService {
   /// This device's stable identity colour index (from the welcome).
   int colorIndex = 0;
 
+  /// This device's display name, as sent on join (needed for `@mention`).
+  String? name;
+
+  /// Host clock minus this device's clock, in milliseconds (from the welcome).
+  /// Recomputed on every (re)connect; the last value is restored at startup, so
+  /// an offline session keeps using it.
+  final ValueNotifier<int> clockSkew = ValueNotifier<int>(0);
+
+  /// This device's clock corrected to the host's clock.
+  int referenceNow() => ClockSync.referenceNow(
+        DateTime.now().millisecondsSinceEpoch,
+        clockSkew.value,
+      );
+
+  /// Restores the skew saved on this device before the first connection.
+  void restoreSkew(int skewMs) {
+    if (skewMs != 0) clockSkew.value = skewMs;
+  }
+
+  /// Host clock minus local clock, from a welcome's [serverTime].
+  static int skewFromWelcome(Object? serverTime, int localTimeMs) {
+    if (serverTime is! int) return 0;
+    return ClockSync.skewFrom(serverTimeMs: serverTime, localTimeMs: localTimeMs);
+  }
+
   /// Rooms the host has deleted, as announced in the last welcome.
   List<String> deletedRoomIds = const [];
 
@@ -59,6 +85,7 @@ class WsService {
       {String? userCode, String? avatarId}) async {
     this.userCode = userCode;
     this.avatarId = avatarId;
+    this.name = name;
     await disconnect();
     lastError = null;
     status.value = ConnStatus.connecting;
@@ -113,6 +140,9 @@ class WsService {
         return;
       }
       clientId = msg['clientId'] as String?;
+      // A (re)connect always re-measures the clock offset.
+      final skew = skewFromWelcome(msg['serverTime'], DateTime.now().millisecondsSinceEpoch);
+      if (msg['serverTime'] is int) clockSkew.value = skew;
       // Kept here too: the welcome is delivered before anyone subscribes to the
       // stream after connect, so the deleted-room list is read from this field.
       final deleted = msg['deletedRoomIds'];

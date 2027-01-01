@@ -598,6 +598,19 @@ class ChatServer {
         });
       }
 
+      case 'typing': {
+        // "Is typing" is relayed to the rest of the room and never stored.
+        if (client.roomId != data['roomId']) return _sendError(client, 'You are not in this room');
+        final room = _rooms[client.roomId];
+        if (room == null) return _sendError(client, 'Room not found');
+        _broadcastToRoom(
+          room,
+          {'type': 'typing', 'roomId': room.id, 'byId': client.id, 'name': client.name},
+          exceptClientId: client.id,
+        );
+        return;
+      }
+
       case 'read_receipt': {
         if (client.roomId != data['roomId']) return _sendError(client, 'You are not in this room');
         final room = _rooms[data['roomId']];
@@ -666,6 +679,7 @@ class ChatServer {
           'avatarId': client.avatarId,
           'colorIndex': client.colorIndex,
           'timestamp': timestamp,
+          'receivedAt': DateTime.now().millisecondsSinceEpoch,
           'iv': data['iv'],
           'ciphertext': data['ciphertext'],
           'mac': data['mac'],
@@ -787,6 +801,9 @@ class ChatServer {
       'avatarId': client.avatarId,
       'colorIndex': client.colorIndex,
       'timestamp': timestamp,
+      // receivedAt is the server clock: clients order and display by it, so
+      // devices with different clocks still see one order.
+      'receivedAt': DateTime.now().millisecondsSinceEpoch,
       'iv': data['iv'],
       'ciphertext': data['ciphertext'],
       'mac': data['mac'],
@@ -1041,14 +1058,24 @@ class ChatServer {
 
   // ------------------------------------------------------------ helpers
 
-  Map<String, dynamic> _roomSummary(_Room room) => {
-        'id': room.id,
-        'name': room.name,
-        'memberCount': room.members.length,
-        'ownerId': room.ownerId,
-        'deletedMessageMode': room.deletedMessageMode,
-        'roomIcon': room.roomIcon,
-      };
+  Map<String, dynamic> _roomSummary(_Room room) {
+    final last = room.messages.isEmpty ? null : room.messages.last;
+    final lastActivity = last == null
+        ? 0
+        : (_asInt(last['receivedAt']) ?? _asInt(last['timestamp']) ?? 0);
+    return {
+      'id': room.id,
+      'name': room.name,
+      'memberCount': room.members.length,
+      'ownerId': room.ownerId,
+      'deletedMessageMode': room.deletedMessageMode,
+      'roomIcon': room.roomIcon,
+      // Server clock of the newest message (0 when empty): clients compare it
+      // with the last message they read to show an unread badge.
+      'lastActivity': lastActivity,
+      'messageCount': room.messages.length,
+    };
+  }
 
   Map<String, dynamic> _memberPublicView(_Room room, _Member member) => {
         'clientId': member.clientId,

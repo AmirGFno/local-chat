@@ -38,13 +38,73 @@ Future<void> openExternalLink(String url) async {
   await launchUrl(uri, mode: LaunchMode.externalApplication);
 }
 
-/// Text with clickable links. Create it only after decryption.
+/// One piece of a message: plain text, a link, or an `@mention` of one of the
+/// names in the room.
+typedef TextPiece = ({String text, String? url, bool mention});
+
+/// Splits [text] into links and mentions. Mentions only match [names], so a
+/// stray `@` never highlights anything.
+List<TextPiece> splitTextPieces(String text, Iterable<String> names) {
+  final marks = <({int start, int end, String? url, bool mention})>[];
+  for (final link in splitLinks(text)) {
+    if (link.url == null) continue;
+    final start = text.indexOf(link.text, marks.isEmpty ? 0 : marks.last.end);
+    if (start < 0) continue;
+    marks.add((start: start, end: start + link.text.length, url: link.url, mention: false));
+  }
+  for (final name in names) {
+    if (name.trim().isEmpty) continue;
+    final needle = '@$name';
+    var from = 0;
+    while (true) {
+      final start = text.indexOf(needle, from);
+      if (start < 0) break;
+      from = start + 1;
+      final end = start + needle.length;
+      final insideLink = marks.any((m) => m.url != null && start >= m.start && end <= m.end);
+      if (insideLink) continue;
+      marks.add((start: start, end: end, url: null, mention: true));
+    }
+  }
+  if (marks.isEmpty) return [(text: text, url: null, mention: false)];
+  marks.sort((a, b) => a.start.compareTo(b.start));
+  final pieces = <TextPiece>[];
+  var cursor = 0;
+  for (final mark in marks) {
+    if (mark.start < cursor) continue;
+    if (mark.start > cursor) {
+      pieces.add((text: text.substring(cursor, mark.start), url: null, mention: false));
+    }
+    pieces.add((text: text.substring(mark.start, mark.end), url: mark.url, mention: mark.mention));
+    cursor = mark.end;
+  }
+  if (cursor < text.length) {
+    pieces.add((text: text.substring(cursor), url: null, mention: false));
+  }
+  return pieces;
+}
+
+/// Text with clickable links and highlighted `@mentions`. Create it only after
+/// decryption: it never runs on stored ciphertext.
 class LinkedText extends StatefulWidget {
-  const LinkedText({super.key, required this.text, this.style, required this.linkColor});
+  const LinkedText({
+    super.key,
+    required this.text,
+    this.style,
+    required this.linkColor,
+    this.mentionNames = const <String>{},
+    this.mentionColor,
+  });
 
   final String text;
   final TextStyle? style;
   final Color linkColor;
+
+  /// Names worth highlighting (the members of the room).
+  final Iterable<String> mentionNames;
+
+  /// Highlight colour for a mention. Falls back to [linkColor].
+  final Color? mentionColor;
 
   @override
   State<LinkedText> createState() => _LinkedTextState();
@@ -69,11 +129,10 @@ class _LinkedTextState extends State<LinkedText> {
     _recognizers.clear();
 
     final spans = <InlineSpan>[];
-    for (final part in splitLinks(widget.text)) {
+    final mentionColor = widget.mentionColor ?? widget.linkColor;
+    for (final part in splitTextPieces(widget.text, widget.mentionNames)) {
       final url = part.url;
-      if (url == null) {
-        spans.add(TextSpan(text: part.text));
-      } else {
+      if (url != null) {
         final recognizer = TapGestureRecognizer()..onTap = () => openExternalLink(url);
         _recognizers.add(recognizer);
         spans.add(TextSpan(
@@ -81,6 +140,17 @@ class _LinkedTextState extends State<LinkedText> {
           recognizer: recognizer,
           style: TextStyle(color: widget.linkColor, decoration: TextDecoration.underline),
         ));
+      } else if (part.mention) {
+        spans.add(TextSpan(
+          text: part.text,
+          style: TextStyle(
+            color: mentionColor,
+            fontWeight: FontWeight.w700,
+            backgroundColor: mentionColor.withValues(alpha: 0.12),
+          ),
+        ));
+      } else {
+        spans.add(TextSpan(text: part.text));
       }
     }
     return Text.rich(TextSpan(style: widget.style, children: spans));
