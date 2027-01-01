@@ -582,10 +582,17 @@ class _ChatScreenState extends State<ChatScreen> {
                   for (final m in list)
                     ListTile(
                       dense: true,
-                      leading: Icon(
-                        m.isOwner ? Icons.workspace_premium_outlined : Icons.person_outline,
-                        color: m.isOwner ? p.accent : p.textMuted,
-                      ),
+                      leading: isValidAvatarId(m.avatarId)
+                          ? IdentityAvatar(
+                              avatarId: m.avatarId,
+                              colorIndex: m.colorIndex,
+                              size: 34,
+                              name: m.name,
+                            )
+                          : Icon(
+                              m.isOwner ? Icons.workspace_premium_outlined : Icons.person_outline,
+                              color: m.isOwner ? p.accent : p.textMuted,
+                            ),
                       title: Text(m.name.isEmpty ? '…' : m.name),
                       subtitle: Text(
                         [

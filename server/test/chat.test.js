@@ -1213,6 +1213,28 @@ test('guest page: plain HTTP on the same port; other paths are 404', async () =>
   assert.equal((await fetch(`http://127.0.0.1:${PORT}/nope`)).status, 404);
 });
 
+test('guest page: a missing page answers 503 and the chat keeps working', async () => {
+  const port = PORT + 7;
+  const bare = createChatServer({ port, host: '127.0.0.1', guestPageHtml: null });
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/`);
+    // The server is up: only the browser page is missing (no crash).
+    assert.equal(res.status, 503);
+    const html = await res.text();
+    assert.match(html, /build-guest-page\.js/);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/nope`)).status, 404);
+
+    // The protocol does not depend on the page: join still works.
+    const ws = await connect(`ws://127.0.0.1:${port}`);
+    send(ws, { type: 'join', name: 'NoPage', publicKey: publicKey() });
+    const welcome = await next(ws, 'welcome');
+    assert.equal(welcome.type, 'welcome');
+    ws.close();
+  } finally {
+    await new Promise((resolve) => bare.close(resolve));
+  }
+});
+
 test('guest page: the committed guest.html and the Dart copy match the sources', () => {
   const html = buildGuestPage();
   const served = fs.readFileSync(path.join(__dirname, '..', 'web', 'guest.html'), 'utf8');

@@ -48,8 +48,25 @@ class _ConfigScreenState extends State<ConfigScreen> {
     _host.text = app.host ?? SettingsStore.defaultHost();
     _name.text = app.name ?? '';
     _host.addListener(_onHostEdited);
-    // The saved address may point at an old IP: read the current one.
+    // The saved address may point at an old IP, and on first run the field
+    // should start with this device's real address: read it now.
     unawaited(app.refreshLanIp());
+    if (app.host == null) unawaited(_fillCurrentAddress(app));
+  }
+
+  /// True while [value] is written into the field by the app itself, so the
+  /// "user typed something" check below is not confused by it.
+  bool _settingText = false;
+
+  /// First run only: put this device's current address in the empty field
+  /// (never overwriting what the user has typed in the meantime).
+  Future<void> _fillCurrentAddress(AppController app) async {
+    await app.refreshLanIp();
+    if (!mounted || _settingText) return;
+    if (_host.text.trim().isNotEmpty && _host.text != SettingsStore.defaultHost()) return;
+    _settingText = true;
+    setState(() => _host.text = app.suggestedHost);
+    _settingText = false;
   }
 
   /// Rebuilds so the hint under the field follows what is typed.
@@ -90,11 +107,8 @@ class _ConfigScreenState extends State<ConfigScreen> {
     setState(() => _message = error);
   }
 
-  HostCheck _checkHost(AppController app) => HostAddress.check(
-        _host.text,
-        lanIp: app.lanIp,
-        isWindows: Platform.isWindows,
-      );
+  HostCheck _checkHost(AppController app) =>
+      HostAddress.check(_host.text, lanIp: app.lanIp);
 
   /// Short description of a blocking problem with the typed address.
   String _problemText(HostCheck check) {
@@ -113,8 +127,12 @@ class _ConfigScreenState extends State<ConfigScreen> {
 
   /// Puts [value] in the address field (the buttons under the hints use it).
   void _adopt(String value) {
-    _host.text = value;
-    setState(() => _message = null);
+    setState(() {
+      _settingText = true;
+      _host.text = value;
+      _message = null;
+      _settingText = false;
+    });
   }
 
   /// What to show under the address field for the current [check], or null.
@@ -506,69 +524,160 @@ class _AvatarSection extends StatefulWidget {
   State<_AvatarSection> createState() => _AvatarSectionState();
 }
 
+/// The device's avatar: a preview, and a picker dialog with all 50 bundled
+/// avatars in a scrollable, responsive grid (plus "no avatar").
 class _AvatarSectionState extends State<_AvatarSection> {
   @override
   Widget build(BuildContext context) {
-    final app = widget.app;
-    final p = app.palette;
-    final current = app.avatarId;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(S.t('yourAvatar'), style: TextStyle(color: p.textMuted)),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
+    return ListenableBuilder(
+      listenable: widget.app,
+      builder: (context, _) {
+        final app = widget.app;
+        final p = app.palette;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _avatarTile(context, app, p, null, current, 'circle'),
-            for (final id in avatarIds)
-              _avatarTile(context, app, p, id, current, id),
+            Text(S.t('yourAvatar'), style: TextStyle(color: p.textMuted)),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                _AvatarPreview(app: app, palette: p),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _openPicker(app),
+                    icon: const Icon(Icons.grid_view_rounded, size: 18),
+                    label: Text(S.t('chooseAvatar')),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(S.t('avatarHint'), style: TextStyle(color: p.textMuted, fontSize: 12)),
           ],
-        ),
-        Text(S.t('avatarHint'), style: TextStyle(color: p.textMuted, fontSize: 12)),
-      ],
+        );
+      },
     );
   }
 
-  Widget _avatarTile(
-    BuildContext context,
-    AppController app,
-    Palette p,
-    String? id,
-    String? current,
-    Object label,
-  ) {
-    final selected = current == label;
-    return GestureDetector(
-      onTap: () async {
-        final next = id;
-        await app.store.writeAvatar(next);
-        if (!context.mounted) return;
-        setState(() {});
-        app.avatarId = next;
-      },
-      child: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          color: selected ? p.card : p.surface,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: selected ? p.accent : p.border,
-            width: selected ? 2 : 1,
+  Future<void> _openPicker(AppController app) async {
+    final picked = await showDialog<String?>(
+      context: context,
+      builder: (_) => _AvatarPickerDialog(app: app),
+    );
+    if (!mounted) return;
+    if (picked == null) return; // cancelled
+    await app.setAvatar(picked.isEmpty ? null : picked);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(S.t('avatarSaved'))));
+  }
+}
+
+/// The current avatar, at a readable size.
+class _AvatarPreview extends StatelessWidget {
+  const _AvatarPreview({required this.app, required this.palette});
+
+  final AppController app;
+  final Palette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 56,
+      height: 56,
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: palette.accent, width: 2),
+      ),
+      padding: const EdgeInsets.all(4),
+      child: IdentityAvatar(
+        avatarId: app.avatarId,
+        colorIndex: app.ws.colorIndex,
+        size: 46,
+        name: app.name ?? '',
+      ),
+    );
+  }
+}
+
+/// All bundled avatars as a grid: it scrolls, its cells keep their square
+/// shape at any width, and it follows the text direction (RTL and LTR).
+class _AvatarPickerDialog extends StatelessWidget {
+  const _AvatarPickerDialog({required this.app});
+
+  final AppController app;
+
+  /// Returned for the "no avatar" cell; an empty string means "none".
+  static const String _none = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final p = app.palette;
+    final current = isValidAvatarId(app.avatarId) ? app.avatarId! : _none;
+    return AlertDialog(
+      backgroundColor: p.card,
+      title: Text(S.t('avatarPickerTitle'), style: TextStyle(color: p.text)),
+      content: SizedBox(
+        width: 460,
+        height: 420,
+        child: GridView.builder(
+          padding: EdgeInsets.zero,
+          // Responsive: as many square cells as fit, never a cut-off cell.
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: 64,
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: 1,
           ),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(10),
-          child: IdentityAvatar(
-            avatarId: id,
-            colorIndex: app.ws.colorIndex,
-            size: 44,
-            name: app.name ?? '',
-          ),
+          itemCount: avatarIds.length + 1,
+          itemBuilder: (context, index) {
+            final id = index == 0 ? _none : avatarIds[index - 1];
+            final selected = id == current;
+            return Semantics(
+              label: id == _none ? S.t('avatarNone') : id,
+              selected: selected,
+              button: true,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => Navigator.of(context).pop(id),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: selected ? p.accent.withValues(alpha: 0.12) : p.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: selected ? p.accent : p.border,
+                      width: selected ? 2 : 1,
+                    ),
+                  ),
+                  padding: const EdgeInsets.all(4),
+                  child: id == _none
+                      ? Icon(Icons.block_rounded, color: p.textMuted, size: 22)
+                      : FittedBox(
+                          // The painter is square: scale it into the cell so
+                          // nothing is clipped on a narrow screen.
+                          fit: BoxFit.contain,
+                          child: IdentityAvatar(
+                            avatarId: id,
+                            colorIndex: app.ws.colorIndex,
+                            size: 46,
+                            name: app.name ?? '',
+                          ),
+                        ),
+                ),
+              ),
+            );
+          },
         ),
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(S.t('close'), style: TextStyle(color: p.textMuted)),
+        ),
+      ],
     );
   }
 }
@@ -642,7 +751,91 @@ class _HostSection extends StatelessWidget {
           const SizedBox(height: 10),
           LocalAddressCard(address: app.localAddress!, webAddress: app.localWebAddress),
         ],
+        // The real reason a start failed (missing node.exe, missing web page,
+        // a busy port) is in the server log: offer it instead of a bare message.
+        if (app.hostError != null && Platform.isWindows) ...[
+          const SizedBox(height: 8),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: () => _showServerLog(context, app),
+              icon: const Icon(Icons.description_outlined, size: 16),
+              label: Text(S.t('viewLog')),
+            ),
+          ),
+        ],
       ],
+    );
+  }
+
+  /// Shows the tail of the server log (with its path) so the user can see why
+  /// start hosting failed.
+  static Future<void> _showServerLog(BuildContext context, AppController app) async {
+    final path = await app.localHost.serverLogPath();
+    final text = await app.localHost.readServerLog();
+    if (!context.mounted) return;
+    final palette = app.palette;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: palette.card,
+        title: Text(S.t('serverLogTitle'), style: TextStyle(color: palette.text)),
+        content: SizedBox(
+          width: 520,
+          height: 320,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (path != null)
+                SelectableText(
+                  S.t('logPath', {'path': path}),
+                  textDirection: TextDirection.ltr,
+                  style: TextStyle(color: palette.textMuted, fontSize: 11),
+                ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: palette.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: palette.border),
+                  ),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      text.isEmpty ? S.t('logEmpty') : text,
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        color: text.isEmpty ? palette.textMuted : palette.text,
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          if (text.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: text));
+                if (!dialogContext.mounted) return;
+                ScaffoldMessenger.of(dialogContext)
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(SnackBar(content: Text(S.t('copied'))));
+              },
+              child: Text(S.t('copy')),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(S.t('close')),
+          ),
+        ],
+      ),
     );
   }
 }

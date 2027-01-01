@@ -146,7 +146,41 @@ const GUEST_BLOCKED_TYPES = new Set([
 ]);
 
 // The guest page is built from server/web by scripts/build-guest-page.js.
-const GUEST_PAGE_HTML = fs.readFileSync(path.join(__dirname, 'web', 'guest.html'), 'utf8');
+// A missing build must never stop the server: the WebSocket protocol (the app
+// and every other client) works without it, and only the browser page is
+// unavailable, answered with a 503 page that says how to build it.
+function loadGuestPage() {
+  try {
+    return fs.readFileSync(path.join(__dirname, 'web', 'guest.html'), 'utf8');
+  } catch (err) {
+    console.warn(
+      `Guest page not found (${err.code || err.message}): run "node scripts/build-guest-page.js". ` +
+        'The chat protocol keeps working; only the browser page is unavailable.',
+    );
+    return null;
+  }
+}
+
+// Shown instead of the guest page when web/guest.html is missing.
+const GUEST_PAGE_MISSING_HTML = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local chat — guest page unavailable</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 32px; background: #eef1fe; color: #101828; }
+  main { max-width: 520px; margin: 0 auto; background: #fff; border-radius: 14px; padding: 20px 22px; }
+  code { background: #f1f5f9; border-radius: 6px; padding: 2px 6px; }
+  p { line-height: 1.7; }
+</style></head>
+<body><main>
+  <h1>Guest page is not built</h1>
+  <p>The chat server is running, but the browser guest page (<code>web/guest.html</code>)
+  is missing from this copy of the server.</p>
+  <p>Build it next to <code>index.js</code>:</p>
+  <p><code>node scripts/build-guest-page.js</code></p>
+  <p>The app itself connects over WebSocket and is not affected.</p>
+</main></body></html>`;
+
 const GUEST_PAGE_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store',
@@ -160,7 +194,11 @@ function createChatServer({
   host = '0.0.0.0',
   roomCipherBudget = MAX_ROOM_CIPHERTEXT_CHARS,
   tombstoneFile = null,
+  // The built guest page. Undefined reads web/guest.html (missing is fine);
+  // null means "no page" (the tests use it to check the 503 answer).
+  guestPageHtml,
 } = {}) {
+  const guestPage = guestPageHtml === undefined ? loadGuestPage() : guestPageHtml;
   // clientId -> { ws, name, publicKey, roomId }
   const clients = new Map();
   // roomId -> { id, name, createdAt, ownerToken, ownerId, members: Map<clientId, {clientId,name,publicKey}>, messages: [] }
@@ -204,8 +242,13 @@ function createChatServer({
   function onHttpRequest(req, res) {
     const route = (req.url || '/').split('?')[0];
     if (req.method === 'GET' && (route === '/' || route === '/guest')) {
+      if (guestPage == null) {
+        // The server itself is healthy: only the browser page is missing.
+        res.writeHead(503, GUEST_PAGE_HEADERS);
+        return res.end(GUEST_PAGE_MISSING_HTML);
+      }
       res.writeHead(200, GUEST_PAGE_HEADERS);
-      return res.end(GUEST_PAGE_HTML);
+      return res.end(guestPage);
     }
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Not found');

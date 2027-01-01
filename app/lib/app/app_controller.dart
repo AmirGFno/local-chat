@@ -12,6 +12,7 @@ import '../services/notifications.dart';
 import '../services/unread_tracker.dart';
 import '../services/settings_store.dart';
 import '../services/ws_service.dart';
+import '../theme/identity.dart';
 import '../theme/palette.dart';
 
 /// Where the app is in its lifecycle.
@@ -281,8 +282,7 @@ class AppController extends ChangeNotifier {
 
   /// The address a reset (and the "use this address" button) offers: the
   /// loopback address on Windows, this device's current LAN address elsewhere.
-  String get suggestedHost =>
-      HostAddress.platformDefault(lanIp, isWindows: Platform.isWindows);
+  String get suggestedHost => HostAddress.platformDefault(lanIp);
 
   /// Reads this device's LAN IP again (it changes when the Wi-Fi does).
   Future<void> refreshLanIp() async {
@@ -296,8 +296,8 @@ class AppController extends ChangeNotifier {
   /// Returns the error message, or null on success.
   Future<String?> connectWith(String rawHost, String userName) async {
     // A port outside 1..65535 or an unreadable host cannot be dialled: say what
-    // is wrong and offer the platform default instead of a raw socket error.
-    final check = HostAddress.check(rawHost, lanIp: lanIp, isWindows: Platform.isWindows);
+    // is wrong and offer the current address instead of a raw socket error.
+    final check = HostAddress.check(rawHost, lanIp: lanIp);
     if (check.isBlocking) {
       final problem = check.issue == HostIssue.empty ? S.t('hostRequired') : S.t('hostInvalid');
       error = '$problem\n${S.t('hostHintWithSuggestion', {'suggest': check.suggestion ?? suggestedHost})}';
@@ -396,13 +396,15 @@ class AppController extends ChangeNotifier {
     return connectWith(url, trimmedName);
   }
 
-  /// Resets the server address to the default of this platform: the loopback
-  /// address on Windows, and this device's current LAN address (or the
-  /// documented sample address when none is reachable) elsewhere. The new
-  /// address is saved immediately and shown in the field.
+  /// Resets the server address to the address *this device* has right now:
+  /// while the host runs, exactly the address it shows to other devices
+  /// (`ws://<lan ip>:<port>`); otherwise `ws://<lan ip>:8080` from the current
+  /// network interface, and loopback when no LAN address exists. The address
+  /// is saved immediately and returned for the settings field.
   Future<String> resetHostAddress() async {
     lanIp = LocalHost.supported ? await localHost.preferredLanIp() : null;
-    final target = HostAddress.platformDefault(lanIp, isWindows: Platform.isWindows);
+    if (hostPort != null) await _refreshLocalAddress();
+    final target = localAddress ?? HostAddress.platformDefault(lanIp);
     host = target;
     await _store.saveHost(target);
     notifyListeners();
@@ -569,6 +571,16 @@ class AppController extends ChangeNotifier {
   Future<void> setTheme(String value) async {
     theme = value;
     await _store.saveTheme(value);
+    notifyListeners();
+  }
+
+  /// Saves the chosen bundled avatar (or null for the identity circle) and
+  /// redraws every place that shows it. An unknown id is stored as "no avatar",
+  /// so a bad value can never break the join or the drawing.
+  Future<void> setAvatar(String? id) async {
+    final next = isValidAvatarId(id) ? id : null;
+    await store.writeAvatar(next);
+    avatarId = next;
     notifyListeners();
   }
 

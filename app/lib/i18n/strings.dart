@@ -162,9 +162,22 @@ class S {
       'en': 'Bundled server not found. Start the server manually.',
     },
     'nodeMissing': {
-      'fa': 'اجرای سرور ناموفق بود (Node.js نصب است؟): {error}',
-      'en': 'Could not start the server (is Node.js installed?): {error}',
+      'fa': 'اجرای سرور ناموفق بود (Node.js نصب است؟). جزئیات پایین آمده است.',
+      'en': 'Could not start the server (is Node.js installed?). The details are below.',
     },
+    'nodeSpawnFailed': {
+      'fa': 'اجرای Node.js ممکن نشد (نه node.exe همراه برنامه بود، نه در PATH): {error}',
+      'en': 'Could not launch Node.js (no bundled node.exe, and none on PATH): {error}',
+    },
+    'serverLogEmpty': {
+      'fa': 'لاگ سرور خالی است. مسیر لاگ: {path}',
+      'en': 'The server log is empty. Log path: {path}',
+    },
+    'win32Error': {'fa': 'کد خطای Win32: {error}', 'en': 'Win32 error code: {error}'},
+    'viewLog': {'fa': 'مشاهده لاگ سرور', 'en': 'View server log'},
+    'serverLogTitle': {'fa': 'لاگ سرور', 'en': 'Server log'},
+    'logEmpty': {'fa': 'لاگی برای نمایش نیست.', 'en': 'There is no log to show.'},
+    'logPath': {'fa': 'مسیر: {path}', 'en': 'Path: {path}'},
     'hostTimeout': {
       'fa': 'سرور پاسخ نداد. آدرس و اتصال شبکه را بررسی کنید.',
       'en': 'The server did not respond. Check the address and network.',
@@ -442,6 +455,10 @@ class S {
     'forward': {'fa': 'فرستادن به روم', 'en': 'Forward'},
     'pinMessage': {'fa': 'پین کردن پیام', 'en': 'Pin message'},
     'yourAvatar': {'fa': 'آواتار شما', 'en': 'Your avatar'},
+    'chooseAvatar': {'fa': 'انتخاب آواتار', 'en': 'Choose avatar'},
+    'avatarPickerTitle': {'fa': 'آواتار خود را انتخاب کنید', 'en': 'Pick your avatar'},
+    'avatarNone': {'fa': 'بدون آواتار (دایرهٔ رنگی)', 'en': 'No avatar (colour circle)'},
+    'avatarSaved': {'fa': 'آواتار ذخیره شد.', 'en': 'Avatar saved.'},
     'avatarHint': {
       'fa': 'یک آواتار از آپشن‌های موجود انتخاب کنید تا در اعضای روم و بلوک‌های پیام نمایش داده شود. در صورت عدم انتخاب، حلقه رنگ هویت نشان می‌شود.',
       'en': 'Pick a bundled avatar to show in room members and message bubbles. Without one, your identity-colour circle shows.',

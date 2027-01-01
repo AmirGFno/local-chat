@@ -185,12 +185,10 @@ class LocalHost {
   Future<List<InternetAddress>> _localIPv4() async =>
       (await _lanAddresses()).map((e) => e.address).toList();
 
-  /// The address a reset should go back to. Pure, so it can be tested:
-  /// Windows goes back to the loopback address; other platforms go back to
-  /// this device's current LAN address, or the documented sample address when
-  /// no address can be found.
-  static String resetHostTarget(String? lanIp, {required bool isWindows}) =>
-      HostAddress.platformDefault(lanIp, isWindows: isWindows);
+  /// The address a reset should go back to: this device's current LAN address,
+  /// or loopback when there is none (same rule on every platform). Pure, so it
+  /// can be tested.
+  static String resetHostTarget(String? lanIp) => HostAddress.platformDefault(lanIp);
 
   /// Checks what answers on [port]. Our server answers `welcome` with the
   /// current protocol version to a join request.
@@ -265,7 +263,22 @@ class LocalHost {
       throw LocalHostException(S.t('localServerNotBundled'));
     }
     final bundledNode = File(p.join(dir.path, 'node.exe'));
-    final executable = await bundledNode.exists() ? bundledNode.path : 'node';
+    // The bundled runtime first; then Node.js from PATH. A bare "node" is not
+    // enough: CreateProcess with an application name does not search PATH, so
+    // the full path is resolved here (and a bare command line is used when it
+    // is nowhere to be found).
+    String executable = 'node';
+    String? applicationName;
+    if (await bundledNode.exists()) {
+      executable = bundledNode.path;
+      applicationName = bundledNode.path;
+    } else {
+      final onPath = _findOnPath('node.exe');
+      if (onPath != null) {
+        executable = onPath;
+        applicationName = onPath;
+      }
+    }
 
     final logDir = await getApplicationSupportDirectory();
     await logDir.create(recursive: true);
@@ -287,6 +300,7 @@ class LocalHost {
     final spawn = _WindowsHostProcess.start(
       executable,
       ['index.js'],
+      applicationName: applicationName,
       workingDirectory: dir.path,
       environment: {'PORT': '$port', 'HOST': '0.0.0.0'},
       stdoutFile: stdoutLog.path,
@@ -295,9 +309,11 @@ class LocalHost {
     if (spawn.errorCode != 0) {
       // CreateProcess failed: report the Win32 error code, e.g. when the
       // bundled node.exe is missing and no system Node.js is installed.
-      throw LocalHostException(
-        S.t('nodeMissing', {'error': 'Win32 error ${spawn.errorCode}'}),
-      );
+      throw LocalHostException(_startFailure(
+        stderrLog,
+        S.t('nodeSpawnFailed', {'error': 'Win32 error ${spawn.errorCode}'}),
+        win32Error: spawn.errorCode,
+      ));
     }
     _winProcess = spawn.process;
     _winThread = spawn.thread;
@@ -311,15 +327,63 @@ class LocalHost {
       if (await _probe(port) == _PortState.ourServer) return;
       if (!_processAlive(_winProcess)) {
         // The child exited: the stderr log has the reason.
-        throw LocalHostException(
-          S.t('nodeMissing', {'error': _readServerLogTail(stderrLog)}),
-        );
+        throw LocalHostException(_startFailure(stderrLog, S.t('nodeMissing')));
       }
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
-    throw LocalHostException(
-      S.t('localServerTimeout') + '\n' + _readServerLogTail(stderrLog),
-    );
+    throw LocalHostException(_startFailure(stderrLog, S.t('localServerTimeout')));
+  }
+
+  /// Builds a start-hosting error with the real reason: the last lines of the
+  /// stderr log, and when the log is empty its path plus the Win32 error code.
+  String _startFailure(File stderrLog, String headline, {int win32Error = 0}) {
+    final tail = _readServerLogTail(stderrLog);
+    final details = StringBuffer();
+    if (tail.isNotEmpty) {
+      details.write(tail);
+    } else {
+      details.write(S.t('serverLogEmpty', {'path': stderrLog.path}));
+      if (win32Error != 0) {
+        details.write('\n${S.t('win32Error', {'error': '${win32Error}'})}');
+      }
+    }
+    return '$headline\n$details';
+  }
+
+  /// Finds an executable on PATH (Windows only; entries are separated by ";").
+  String? _findOnPath(String fileName) {
+    final path = Platform.environment['PATH'];
+    if (path == null) return null;
+    for (final entry in path.split(';')) {
+      final dir = entry.trim().replaceAll('"', '');
+      if (dir.isEmpty) continue;
+      final candidate = File(p.join(dir, fileName));
+      try {
+        if (candidate.existsSync()) return candidate.path;
+      } catch (_) {
+        // An unreadable PATH entry must not stop the search.
+      }
+    }
+    return null;
+  }
+
+  /// Path of the Windows host's stderr log (null on other platforms: the
+  /// Android host runs the Dart server inside the app and writes no log file).
+  Future<String?> serverLogPath() async {
+    if (!Platform.isWindows) return null;
+    try {
+      final dir = await getApplicationSupportDirectory();
+      return p.join(dir.path, 'server-stderr.log');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The last lines of the server log, for the "view log" dialog.
+  Future<String> readServerLog() async {
+    final path = await serverLogPath();
+    if (path == null) return '';
+    return _readServerLogTail(File(path));
   }
 
   /// True while the Win32 process handle refers to a running process.
@@ -734,12 +798,16 @@ class _WindowsHostProcess {
 
   /// STARTF_USESTDHANDLES: use the handles from STARTUPINFO.
   /// CREATE_NO_WINDOW: the child gets no console window.
+  /// CREATE_UNICODE_ENVIRONMENT: the environment block below is UTF-16, so
+  /// Windows must not read it as ANSI (otherwise PORT/HOST are garbled).
   static const int _startfUseStdHandles = 0x100;
   static const int _createNoWindow = 0x08000000;
+  static const int _createUnicodeEnvironment = 0x00000400;
 
   static _SpawnOutcome start(
     String executable,
     List<String> args, {
+    String? applicationName,
     required String workingDirectory,
     required Map<String, String> environment,
     required String stdoutFile,
@@ -751,7 +819,8 @@ class _WindowsHostProcess {
     ].join(' ');
 
     // Every native buffer is freed at the end, also when CreateProcess fails.
-    final appName = executable.toNativeUtf16();
+    // A null application name makes CreateProcess search PATH itself.
+    final appName = applicationName == null ? nullptr : applicationName.toNativeUtf16();
     final cmdLine = command.toNativeUtf16();
     final cwd = workingDirectory.toNativeUtf16();
     final env = _environmentBlock(environment);
@@ -775,7 +844,7 @@ class _WindowsHostProcess {
         nullptr,
         nullptr,
         1, // bInheritHandles: the hStd* handles must be inherited.
-        _createNoWindow,
+        _createNoWindow | _createUnicodeEnvironment,
         env,
         cwd,
         si,
@@ -791,7 +860,7 @@ class _WindowsHostProcess {
       calloc.free(env);
       malloc.free(cwd);
       malloc.free(cmdLine);
-      malloc.free(appName);
+      if (appName != nullptr) malloc.free(appName);
       // The child holds its own copy of the handles now.
       if (stdoutHandle != 0) _Win32.closeHandle(stdoutHandle);
       if (stderrHandle != 0) _Win32.closeHandle(stderrHandle);

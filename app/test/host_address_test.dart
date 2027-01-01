@@ -61,27 +61,27 @@ void main() {
   });
 
   group('platform default', () {
-    test('Windows uses loopback, Android the current LAN address', () {
-      expect(HostAddress.platformDefault('192.168.1.23', isWindows: true), 'ws://127.0.0.1:8080');
-      expect(HostAddress.platformDefault('192.168.1.23', isWindows: false), 'ws://192.168.1.23:8080');
+    test("reset uses this device's current LAN address on every platform", () {
+      expect(HostAddress.platformDefault('192.168.1.23'), 'ws://192.168.1.23:8080');
+      expect(HostAddress.platformDefault(' 10.0.0.7 '), 'ws://10.0.0.7:8080');
     });
 
-    test('without an IP the documented sample address is used', () {
-      expect(HostAddress.platformDefault(null, isWindows: false), 'ws://192.168.1.104:8080');
-      expect(HostAddress.platformDefault('  ', isWindows: false), 'ws://192.168.1.104:8080');
+    test('without a LAN address it falls back to loopback (never a made-up IP)', () {
+      expect(HostAddress.platformDefault(null), 'ws://127.0.0.1:8080');
+      expect(HostAddress.platformDefault('  '), 'ws://127.0.0.1:8080');
     });
   });
 
   group('check', () {
     test('a correct address is fine (severity ok)', () {
-      final check = HostAddress.check('ws://192.168.1.5:8080', lanIp: '192.168.1.5', isWindows: false);
+      final check = HostAddress.check('ws://192.168.1.5:8080', lanIp: '192.168.1.5');
       expect(check.severity, HostSeverity.ok);
       expect(check.url!.port, 8080);
       expect(check.target, 'ws://192.168.1.5:8080');
     });
 
     test('an empty address blocks with the platform default', () {
-      final check = HostAddress.check('', lanIp: '192.168.1.5', isWindows: true);
+      final check = HostAddress.check('', lanIp: '192.168.1.5');
       expect(check.issue, HostIssue.empty);
       expect(check.isBlocking, isTrue);
       expect(check.target, isNull);
@@ -90,7 +90,7 @@ void main() {
 
     test('the wrong port from the report is a hint with the fix', () {
       // ws://192.168.1.103:7652 refused the connection; 8080 is right.
-      final check = HostAddress.check('ws://192.168.1.103:7652', lanIp: '192.168.1.103', isWindows: false);
+      final check = HostAddress.check('ws://192.168.1.103:7652', lanIp: '192.168.1.103');
       expect(check.issue, HostIssue.notDefaultPort);
       expect(check.isAdvisory, isTrue);
       expect(check.url!.port, 7652);
@@ -101,19 +101,19 @@ void main() {
 
     test('a port outside 1..65535 blocks', () {
       for (final bad in ['ws://192.168.1.5:0', 'ws://192.168.1.5:65536', 'ws://192.168.1.5:999999']) {
-        final check = HostAddress.check(bad, lanIp: '192.168.1.5', isWindows: false);
+        final check = HostAddress.check(bad, lanIp: '192.168.1.5');
         expect(check.issue, HostIssue.badPort, reason: bad);
         expect(check.isBlocking, isTrue, reason: bad);
         expect(check.target, isNull, reason: bad);
         expect(check.suggestion, 'ws://192.168.1.5:8080', reason: bad);
       }
       // 1 and 65535 themselves are valid ports.
-      expect(HostAddress.check('ws://1.2.3.4:1', isWindows: false).isBlocking, isFalse);
-      expect(HostAddress.check('ws://1.2.3.4:65535', isWindows: false).isBlocking, isFalse);
+      expect(HostAddress.check('ws://1.2.3.4:1').isBlocking, isFalse);
+      expect(HostAddress.check('ws://1.2.3.4:65535').isBlocking, isFalse);
     });
 
     test('an old IP warns and offers this device IP', () {
-      final check = HostAddress.check('ws://192.168.1.99:8080', lanIp: '192.168.1.103', isWindows: false);
+      final check = HostAddress.check('ws://192.168.1.99:8080', lanIp: '192.168.1.103');
       expect(check.issue, HostIssue.staleIp);
       expect(check.isAdvisory, isTrue);
       expect(check.currentIp, '192.168.1.103');
@@ -121,29 +121,29 @@ void main() {
     });
 
     test('an old IP with a wrong port suggests both fixes at once', () {
-      final check = HostAddress.check('ws://192.168.1.99:7652', lanIp: '192.168.1.103', isWindows: false);
+      final check = HostAddress.check('ws://192.168.1.99:7652', lanIp: '192.168.1.103');
       expect(check.issue, HostIssue.staleIp);
       expect(check.suggestion, 'ws://192.168.1.103:8080');
     });
 
     test('no warning when the current IP is unknown or is not a LAN IP', () {
       expect(
-        HostAddress.check('ws://192.168.1.99:8080', isWindows: false).issue,
+        HostAddress.check('ws://192.168.1.99:8080').issue,
         isNot(HostIssue.staleIp),
       );
       expect(
-        HostAddress.check('ws://chat.example.com:8080', lanIp: '192.168.1.103', isWindows: false).issue,
+        HostAddress.check('ws://chat.example.com:8080', lanIp: '192.168.1.103').issue,
         isNot(HostIssue.staleIp),
       );
       // Loopback never "moved".
       expect(
-        HostAddress.check('ws://127.0.0.1:8080', lanIp: '192.168.1.103', isWindows: true).severity,
+        HostAddress.check('ws://127.0.0.1:8080', lanIp: '192.168.1.103').severity,
         HostSeverity.ok,
       );
     });
 
     test('a missing ws:// is a hint and is added automatically', () {
-      final check = HostAddress.check('192.168.1.5:8080', lanIp: '192.168.1.5', isWindows: false);
+      final check = HostAddress.check('192.168.1.5:8080', lanIp: '192.168.1.5');
       expect(check.issue, HostIssue.missingScheme);
       expect(check.isAdvisory, isTrue);
       expect(check.normalized, 'ws://192.168.1.5:8080');
@@ -151,13 +151,13 @@ void main() {
     });
 
     test('http:// is read as a ws address', () {
-      final check = HostAddress.check('http://192.168.1.5:8080', lanIp: '192.168.1.5', isWindows: false);
+      final check = HostAddress.check('http://192.168.1.5:8080', lanIp: '192.168.1.5');
       expect(check.issue, HostIssue.missingScheme);
       expect(check.normalized, 'ws://192.168.1.5:8080');
     });
 
     test('an unreadable address blocks with the default', () {
-      final check = HostAddress.check('ws://host:abc', lanIp: '192.168.1.5', isWindows: false);
+      final check = HostAddress.check('ws://host:abc', lanIp: '192.168.1.5');
       expect(check.issue, HostIssue.badFormat);
       expect(check.isBlocking, isTrue);
       expect(check.suggestion, 'ws://192.168.1.5:8080');

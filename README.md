@@ -56,17 +56,22 @@ Release/
   server/
     index.js              سرور
     package.json
+    web/guest.html        صفحهٔ مهمان مرورگر (تولیدشده)
     node_modules/         وابستگی‌ها (ws)
     node.exe              Node.js پرتابل؛ نیاز به نصب Node.js نیست
   ...                     DLL و فایل‌های Flutter
 ```
+
+**پوشهٔ `server/web/` بخشی از بسته است.** استپ «Bundle chat server» در CI پیش از کپی، `node ../server/scripts/build-guest-page.js` را اجرا می‌کند و بعد `server/web/` را کامل (همراه `node_modules/`) داخل `Release/server` می‌گذارد؛ دو بررسی `test -s .../web/guest.html` و `test -f .../node_modules/ws/package.json` هم جلوی بستهٔ ناقص را می‌گیرند. اگر صفحهٔ مهمان در یک بسته نباشد، سرور **کرش نمی‌کند**: یک هشدار در لاگ می‌نویسد، به مرورگر صفحهٔ ۵۰۳ با توضیح «`node scripts/build-guest-page.js` را اجرا کنید» می‌دهد، و WebSocket و اپ کامل کار می‌کنند (همین رفتار در سرور Dart اندروید هم هست).
 
 منطق اجرا:
 
 1. اپ بررسی می‌کند پورت `8080` روی `127.0.0.1` باز است یا نه. اگر باز باشد، سرور از قبل در حال اجراست.
 2. اگر باز نباشد و آدرس هاست به همین دستگاه اشاره کند، `server/node.exe index.js` را در پوشهٔ `server` اجرا می‌کند؛ بدون پنجرهٔ CMD.
 3. تا ۱۰ ثانیه منتظر باز شدن پورت می‌ماند و بعد وصل می‌شود.
-4. اگر `node.exe` همراه نباشد، از `node` سیستم استفاده می‌کند و در صورت نبود آن، پیام خطای واضح می‌دهد.
+4. اگر `node.exe` همراه نباشد، `node.exe` را در `PATH` با مسیر کامل پیدا می‌کند (و اگر پیدا نشد، با `lpApplicationName = null` جست‌وجو را به خود ویندوز می‌سپارد)، پس پیام «نصب است؟» بی‌دلیل نمی‌آید.
+5. ساخت پروسه با `CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT` است؛ بلوک محیط UTF-16 است، پس `PORT`/`HOST` درست به فرزند می‌رسند.
+6. اگر استارت شکست بخورد، **۱۰ خط آخر `server-stderr.log`** در همان پیام خطا نشان داده می‌شود؛ اگر لاگ خالی بود، مسیر لاگ و کد خطای Win32 می‌آید و در تنظیمات دکمهٔ **مشاهده لاگ سرور** (با کپی) هم هست.
 
 آدرس‌ها:
 
@@ -168,7 +173,7 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 - **طرح آدرس:** اگر `ws://` نوشته نشده باشد (یا `http(s)://` باشد) خودکار به `ws://`/`wss://` تبدیل می‌شود و یک راهنمای کوتاه نشان داده می‌شود.
 - **IP قدیمی:** اگر آدرس ذخیره‌شده یک IP محلی است که با IP فعلی این دستگاه یکی نیست، کنار فیلد هشدار «IP فعلی این دستگاه … است» با دکمهٔ **استفاده از IP فعلی** می‌آید (پورت انتخابی حفظ می‌شود).
 - **پیام خطای اتصال:** علاوه بر جزئیات، همیشه این راهنما هم می‌آید: پورت درست ۸۰۸۰ است، سرور روی دستگاه میزبان روشن باشد، و اگر باز هم وصل نشد آدرس را بازنشانی کنید. در صفحهٔ خطا دکمهٔ **بازنشانی آدرس و تلاش مجدد** هست.
-- **دکمهٔ Reset** آیکون چرخش کنار فیلد: آدرس را به پیش‌فرض همین پلتفرم برمی‌گرداند و فوراً ذخیره می‌کند.
+- **دکمهٔ Reset** (آیکون چرخش کنار فیلد): آدرس را به **آدرس فعلی همین دستگاه** برمی‌گرداند و فوراً ذخیره می‌کند؛ یعنی همان `ws://<IP LAN فعلی>:<پورت>` که هنگام هاست‌شدن در صفحهٔ اتصال نمایش داده می‌شود (اگر هاست روشن باشد، دقیقاً همان آدرس با همان پورت). اگر هیچ IP محلی نباشد (آفلاین یا بدون Wi-Fi) به `ws://127.0.0.1:8080` برمی‌گردد و هرگز یک IP ثابت/قدیمی نمی‌گذارد. در اولین اجرا هم فیلد آدرس به‌جای مقدار نمونه، با IP فعلی دستگاه پر می‌شود.
 - منطق این بررسی‌ها در `app/lib/services/host_address.dart` (بدون وابستگی به Flutter) است و `app/test/host_address_test.dart` آن را تست می‌کند: نرمال‌سازی، بازهٔ پورت، IP قدیمی، تبدیل `http(s)`، IPv6 و پیش‌فرض هر پلتفرم.
 
 ## ۷. تم‌ها و زبان
@@ -194,6 +199,12 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 - **نمایشگر تصویر در برنامه:** تصاویر داخل برنامه با بزرگ‌نمایی و ورق‌زدن بین تصاویر همان روم باز می‌شوند.
 - **کشیدن و رها کردن (ویندوز):** فایل‌هایی که روی پنجره رها کنید به همان روم فرستاده می‌شوند.
 - **همگام‌سازی ساعت:** اختلاف ساعت با هاست از `serverTime` پیام خوش‌آمد گرفته و ذخیره می‌شود؛ نمایش و ترتیب پیام‌ها بر اساس زمان هاست (`receivedAt`) است.
+
+## ۷٫۳ آواتارها
+
+- **۵۰ آواتار همراه برنامه** (هندسه‌های `CustomPainter`، بدون دانلود): «انتخاب آواتار» در تنظیمات یک دیالوگ با شبکهٔ ریسپانسیو و اسکرول‌پذیر باز می‌کند؛ سلول‌ها همیشه مربع می‌مانند (بدون بریدگی یا سلول خالی) و ترتیب شبکه با راست‌به‌چپ/چپ‌به‌راست هماهنگ است. رنگ‌ها از پالت همان تم می‌آیند و در تم روشن و تاریک خوانا هستند.
+- انتخاب در حافظهٔ امن دستگاه ذخیره می‌شود (`identity_avatar`) و با `avatarId` در `join` فرستاده می‌شود؛ بعد از **ری‌استارت** هم می‌ماند و به پیام‌ها (`avatarId` هر پیام)، فهرست اعضا و هدر صفحهٔ روم‌ها می‌رسد.
+- «بدون آواتار» (خانهٔ اول شبکه) به دایرهٔ رنگ هویتی برمی‌گردد؛ `avatarId` نامعتبر یا null هم همان دایره را می‌کشد و هیچ خطایی در UI نمی‌دهد.
 
 ## ۸. رمزنگاری سرتاسری (E2EE)
 
@@ -322,6 +333,8 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 
 **Local Chat** is a Flutter app (Windows and Android) that talks to a WebSocket host on the LAN. Messages are end-to-end encrypted by default: the server stores and relays only ciphertext, kept in RAM with a cap of 100 messages per room. A room owner can turn that encryption off per room (a loud warning says the host can then read new messages, and messages encrypted before stay encrypted), and a room can carry a password that only gates joining — the host keeps a salted hash of it, never the password itself. Rooms are kept in RAM when they become empty; only the owner can delete a room (`delete_room`), rename it, or remove members. The owner token is given only to the creator and is kept in RAM by the app for the session.
 
+- **Windows bundle and start-hosting errors**: the release's `server/` folder carries `web/guest.html` and `node_modules/` (the build regenerates the guest page and fails if either is missing); a server without the page keeps running and answers 503 to browsers. Start-hosting errors show the last lines of `server-stderr.log`, and the settings screen has a "view server log" dialog with the path and a copy button.
+- **Avatar picker**: 50 bundled avatars in a scrollable, responsive grid (square cells, RTL/LTR, palette colours), saved on the device and kept across restarts, sent with `join`, and shown in message bubbles, the member list and the rooms header; an unknown id falls back to the identity circle.
 - **Server address checks**: a port outside 1..65535 (or an unreadable host) is refused before dialling with the platform default offered, a port other than 8080 shows a hint with "use port 8080", and a saved LAN IP that no longer matches the device offers "use current IP". Every connection error carries the 8080/is-the-server-on/reset advice, and Reset still returns to the platform default. Logic lives in `app/lib/services/host_address.dart` and is unit-tested in `app/test/host_address_test.dart`.
 - **Games and lobbies (no game shipped yet)**: the chat header has a gamepad button next to the pin. It opens a sheet with the bundled games (an empty state today, 2 columns on a phone and up to 8 on a desktop, shrinking with the window) and the active lobbies of the room. The host implements the full lobby protocol (`game_lobby_create/list/join/queue/leave/start/delete/state`) with capacity, a waiting queue, spectators, queue-to-player promotion and admin-only start/delete; the app mirrors it through `GameLobby`/`GameLobbyStatus` and `GameLobbyController`.
 - **Server** (`server/`): Node.js + `ws`. Run `npm install && npm start`, `npm test` runs the protocol tests.

@@ -139,13 +139,14 @@ class HostAddress {
 
   static const int defaultPort = kServerPort;
 
-  /// The address "Reset to default" goes back to: the loopback address on
-  /// Windows, this device's current LAN address elsewhere (or the documented
-  /// sample address when no address can be found).
-  static String platformDefault(String? lanIp, {required bool isWindows}) {
-    if (isWindows) return 'ws://127.0.0.1:$defaultPort';
+  /// The address "Reset to default" goes back to: this device's *current* LAN
+  /// address (`ws://<ip>:8080`), which is also the address the hosting device
+  /// shows to other devices. Without a LAN address (offline, no Wi-Fi) the
+  /// loopback address is used, on every platform: it still reaches a host that
+  /// runs on this device, and it never points at a made-up IP.
+  static String platformDefault(String? lanIp) {
     final ip = lanIp?.trim() ?? '';
-    return 'ws://${ip.isEmpty ? '192.168.1.104' : ip}:$defaultPort';
+    return 'ws://${ip.isEmpty ? '127.0.0.1' : ip}:$defaultPort';
   }
 
   /// Adds the scheme when it is missing and maps http(s) to ws(s), so that
@@ -201,11 +202,11 @@ class HostAddress {
 
   /// Full check used by the settings screen and before every connect.
   ///
-  /// [lanIp] is this device's current LAN address (null when unknown), and
-  /// [isWindows] picks the platform default shown as the suggestion.
-  static HostCheck check(String raw, {String? lanIp, required bool isWindows}) {
+  /// [lanIp] is this device's current LAN address (null when unknown); the
+  /// suggestion is always an address built from it (see [platformDefault]).
+  static HostCheck check(String raw, {String? lanIp}) {
     final trimmed = raw.trim();
-    final fallback = platformDefault(lanIp, isWindows: isWindows);
+    final fallback = platformDefault(lanIp);
     if (trimmed.isEmpty) {
       return HostCheck(
         raw: trimmed,
