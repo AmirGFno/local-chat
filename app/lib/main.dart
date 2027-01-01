@@ -12,6 +12,7 @@ import 'screens/config_screen.dart';
 import 'screens/connecting_screen.dart';
 import 'screens/rooms_screen.dart';
 import 'services/notifications.dart';
+import 'theme/palette.dart';
 import 'widgets/app_background.dart';
 
 Future<void> main() async {

@@ -220,7 +220,7 @@ class AppController extends ChangeNotifier {
 
   /// Address other devices should use to reach this machine's server.
   /// The address exists only while this device hosts the chat. Same rule on
-  /// Windows and Android: ws://<Wi-Fi IP>:<port>.
+  /// Windows and Android: `ws://<Wi-Fi IP>:<port>`.
   Future<void> _refreshLocalAddress() async {
     if (!LocalHost.supported) return;
     final port = hostPort;
