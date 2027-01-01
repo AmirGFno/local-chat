@@ -471,8 +471,9 @@ class RoomController extends ChangeNotifier {
     if (raw is! Map) return;
     final index = messages.indexWhere((item) => item.id == id);
     if (index < 0) return;
-    final updated = _parseRecord(raw.cast<String, dynamic>());
-    if (updated == null) return;
+    final parsed = _parseRecords([raw.cast<String, dynamic>()]);
+    if (parsed.isEmpty) return;
+    final updated = parsed.first;
     final previous = messages[index];
     updated.edited = true;
     updated.transferProgress = previous.transferProgress;
@@ -480,7 +481,7 @@ class RoomController extends ChangeNotifier {
     updated.reactions.addAll(previous.reactions);
     updated.mentions.addAll(previous.mentions);
     messages[index] = updated;
-    _persistIndex(index);
+    _save([updated]);
     _changed();
   }
 
