@@ -80,6 +80,8 @@ class S {
     'editSettings': {'fa': 'ویرایش تنظیمات', 'en': 'Edit settings'},
     'nameRequired': {'fa': 'نام نمایشی را وارد کنید.', 'en': 'Enter a display name.'},
     'hostRequired': {'fa': 'آدرس هاست را وارد کنید.', 'en': 'Enter the host address.'},
+    'resetAddress': {'fa': 'بازنشانی به پیش‌فرض', 'en': 'Reset to default'},
+    'resetAddressDone': {'fa': 'آدرس به پیش‌فرض برگردانده شد.', 'en': 'Address reset to default.'},
     'hostOnPhone': {
       'fa': 'این گوشی را میزبان گفتگو کن',
       'en': 'Host the chat on this phone',

@@ -64,6 +64,18 @@ class _ConfigScreenState extends State<ConfigScreen> {
     setState(() => _message = error);
   }
 
+  /// Resets the address field to this platform's default (loopback on
+  /// Windows, the current LAN address elsewhere) and saves it right away.
+  Future<void> _resetHost() async {
+    final app = AppScope.of(context);
+    final target = await app.resetHostAddress();
+    if (!mounted) return;
+    setState(() => _host.text = target);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(S.t('resetAddressDone'))));
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -100,6 +112,11 @@ class _ConfigScreenState extends State<ConfigScreen> {
                         decoration: InputDecoration(
                           labelText: S.t('hostLabel'),
                           hintText: 'ws://192.168.1.50:8080',
+                          suffixIcon: IconButton(
+                            tooltip: S.t('resetAddress'),
+                            icon: const Icon(Icons.refresh_rounded),
+                            onPressed: busy ? null : _resetHost,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 14),

@@ -42,4 +42,18 @@ void main() {
     expect(LocalHost.isHotspotAddress('192.168.1.23'), isFalse);
     expect(LocalHost.isHotspotAddress('192.168.43.1'), isTrue);
   });
+
+  test('reset target: Windows goes to loopback, others to the LAN address', () {
+    expect(
+      LocalHost.resetHostTarget('192.168.1.23', isWindows: true),
+      'ws://127.0.0.1:8080',
+    );
+    expect(
+      LocalHost.resetHostTarget('192.168.1.23', isWindows: false),
+      'ws://192.168.1.23:8080',
+    );
+    // No address reachable: the documented sample address is used.
+    expect(LocalHost.resetHostTarget(null, isWindows: false), 'ws://192.168.1.104:8080');
+    expect(LocalHost.resetHostTarget('', isWindows: false), 'ws://192.168.1.104:8080');
+  });
 }

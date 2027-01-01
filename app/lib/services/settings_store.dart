@@ -66,6 +66,12 @@ class SettingsStore {
     await prefs.setString(_nameKey, name);
   }
 
+  /// Saves the server address only (used by the reset-to-default button).
+  Future<void> saveHost(String host) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_hostKey, host);
+  }
+
   Future<void> saveTheme(String theme) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_themeKey, theme);

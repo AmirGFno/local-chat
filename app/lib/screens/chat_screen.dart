@@ -1032,41 +1032,73 @@ class _ChatScreenState extends State<ChatScreen> {
       body: ChatBackground(
         id: app.chatBackground,
         palette: p,
-        child: _room.joinState == JoinState.failed
-            ? _JoinFailed(message: _room.joinError ?? S.t('joinFailed'), onRetry: _room.retryJoin, palette: p)
-            : _room.joinState == JoinState.joining
-                ? Center(child: Text(S.t('joiningRoom'), style: TextStyle(color: p.textMuted)))
-                : rows.isEmpty
-                    ? Center(child: Text(S.t('noMessages'), style: TextStyle(color: p.textMuted)))
-                    : ListView.builder(
-                        controller: _scroll,
-                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-                        itemCount: rows.length,
-                        itemBuilder: (context, i) {
-                          final row = rows[i];
-                          if (row is DateTime) {
-                            return _DateChip(label: _dayLabel(row), palette: p);
-                          }
-                          final item = row as ChatItem;
-                          final key = _itemKeys.putIfAbsent(item.id, () => GlobalKey());
-                          return KeyedSubtree(
-                            key: key,
-                            child: _Bubble(
-                              item: item,
-                              mine: item.senderId == me,
-                              filesSaved: _room.saveFilesLocally(),
-                              palette: p,
-                              onMenu: (pos) => _showMenu(item, pos),
-                              onQuoteTap: _jumpTo,
-                              onOpenFile: _openFileFromBubble,
-                              onRetryKey: () {
-                                if (!_room.requestKeyAgain()) _snack(S.t('keyNoOneOnline'));
+        // The composer is the last child of the body column, so with
+        // resizeToAvoidBottomInset the keyboard pushes the whole column up and
+        // the field always sits exactly above the keyboard. The extra bottom
+        // padding keeps the last message clear of the composer while it is open.
+        child: Column(
+          children: [
+            Expanded(
+              child: _room.joinState == JoinState.failed
+                  ? _JoinFailed(
+                      message: _room.joinError ?? S.t('joinFailed'),
+                      onRetry: _room.retryJoin,
+                      palette: p,
+                    )
+                  : _room.joinState == JoinState.joining
+                      ? Center(child: Text(S.t('joiningRoom'), style: TextStyle(color: p.textMuted)))
+                      : rows.isEmpty
+                          ? Center(child: Text(S.t('noMessages'), style: TextStyle(color: p.textMuted)))
+                          : ListView.builder(
+                              controller: _scroll,
+                              padding: EdgeInsets.fromLTRB(
+                                12,
+                                12,
+                                12,
+                                12 + MediaQuery.viewInsetsOf(context).bottom,
+                              ),
+                              itemCount: rows.length,
+                              itemBuilder: (context, i) {
+                                final row = rows[i];
+                                if (row is DateTime) {
+                                  return _DateChip(label: _dayLabel(row), palette: p);
+                                }
+                                final item = row as ChatItem;
+                                final key = _itemKeys.putIfAbsent(item.id, () => GlobalKey());
+                                return KeyedSubtree(
+                                  key: key,
+                                  child: _Bubble(
+                                    item: item,
+                                    mine: item.senderId == me,
+                                    filesSaved: _room.saveFilesLocally(),
+                                    palette: p,
+                                    onMenu: (pos) => _showMenu(item, pos),
+                                    onQuoteTap: _jumpTo,
+                                    onOpenFile: _openFileFromBubble,
+                                    onRetryKey: () {
+                                      if (!_room.requestKeyAgain()) _snack(S.t('keyNoOneOnline'));
+                                    },
+                                    onCancelTransfer: () => _room.cancelFile(item),
+                                  ),
+                                );
                               },
-                              onCancelTransfer: () => _room.cancelFile(item),
                             ),
-                          );
-                        },
-                      ),
+            ),
+            _Composer(
+              busy: _busy,
+              replyTo: _replyTo,
+              input: _input,
+              focus: _inputFocus,
+              onKey: _onInputKey,
+              onSend: _send,
+              onPickFile: _pickFile,
+              canSend: _room.canSend,
+              joined: _room.joined,
+              palette: p,
+              onCloseReply: () => setState(() => _replyTo = null),
+            ),
+          ],
+        ),
       ),
       floatingActionButton: _showJump
           ? FloatingActionButton.small(
@@ -1075,109 +1107,146 @@ class _ChatScreenState extends State<ChatScreen> {
               child: const Icon(Icons.arrow_downward),
             )
           : null,
-      // The composer is the bottom bar: it must rise with the keyboard, not hide behind it.
+      // The composer lives in the body column (see build): with this flag the
+      // whole column is resized so the keyboard never covers the input field.
       resizeToAvoidBottomInset: true,
-      bottomNavigationBar: GlassFill(
-        palette: p,
-        color: p.surface,
-        child: Material(
-        color: Colors.transparent,
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (_busy)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Row(
-                      children: [
-                        const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                        const SizedBox(width: 8),
-                        Text(S.t('sendingFile'), style: TextStyle(color: p.textMuted, fontSize: 12)),
-                      ],
-                    ),
-                  ),
-                if (_replyTo != null)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.only(right: 4, top: 4, bottom: 4),
-                    decoration: BoxDecoration(color: p.card, borderRadius: BorderRadius.circular(10)),
-                    child: Row(
-                      children: [
-                        Container(width: 3, height: 34, color: p.accent),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                S.t('replyingTo', {'name': _replyTo!.senderName}),
-                                style: TextStyle(color: p.accent, fontSize: 12, fontWeight: FontWeight.bold),
-                              ),
-                              Text(
-                                _replyTo!.snippet,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: p.textMuted, fontSize: 12),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close, size: 18),
-                          onPressed: () => setState(() => _replyTo = null),
-                        ),
-                      ],
-                    ),
-                  ),
-                Row(
-                  children: [
-                    IconButton(
-                      tooltip: S.t('attachFile'),
-                      onPressed: _room.canSend && !_busy ? _pickFile : null,
-                      icon: const Icon(Icons.attach_file),
-                    ),
-                    Expanded(
-                      child: Focus(
-                        onKeyEvent: _onInputKey,
-                        child: TextField(
-                          controller: _input,
-                          focusNode: _inputFocus,
-                          enabled: _room.canSend,
-                          minLines: 1,
-                          maxLines: 4,
-                          maxLength: 1000,
-                          textInputAction: TextInputAction.send,
-                          onSubmitted: (_) => _send(),
-                          decoration: InputDecoration(
-                            hintText: _room.canSend
-                                ? S.t('typeMessage')
-                                : (_room.joined ? S.t('keyExchanging') : S.t('joiningRoom')),
-                            counterText: '',
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton.filled(
-                      tooltip: S.t('typeMessage'),
-                      onPressed: _room.canSend && !_busy ? _send : null,
-                      icon: const Icon(Icons.send),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
       ),
     ),
   );
+  }
+}
+
+/// The message composer: the reply bar, the attach button, the field and the
+/// send button. It is the last child of the body column, so with
+/// `resizeToAvoidBottomInset` the keyboard pushes it (and the list above it)
+/// up, keeping the field exactly above the keyboard on Android.
+class _Composer extends StatelessWidget {
+  const _Composer({
+    required this.busy,
+    required this.replyTo,
+    required this.input,
+    required this.focus,
+    required this.onKey,
+    required this.onSend,
+    required this.onPickFile,
+    required this.canSend,
+    required this.joined,
+    required this.palette,
+    required this.onCloseReply,
+  });
+
+  final bool busy;
+  final ReplyRef? replyTo;
+  final TextEditingController input;
+  final FocusNode focus;
+  final KeyEventResult Function(FocusNode, KeyEvent) onKey;
+  final VoidCallback onSend;
+  final Future<void> Function() onPickFile;
+  final bool canSend;
+  final bool joined;
+  final Palette palette;
+  final VoidCallback onCloseReply;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return GlassFill(
+      palette: p,
+      color: p.surface,
+      border: Border.all(color: p.border),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (busy)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                      const SizedBox(width: 8),
+                      Text(S.t('sendingFile'), style: TextStyle(color: p.textMuted, fontSize: 12)),
+                    ],
+                  ),
+                ),
+              if (replyTo != null)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.only(right: 4, top: 4, bottom: 4),
+                  decoration: BoxDecoration(color: p.card, borderRadius: BorderRadius.circular(10)),
+                  child: Row(
+                    children: [
+                      Container(width: 3, height: 34, color: p.accent),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              S.t('replyingTo', {'name': replyTo!.senderName}),
+                              style: TextStyle(color: p.accent, fontSize: 12, fontWeight: FontWeight.bold),
+                            ),
+                            Text(
+                              replyTo!.snippet,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: p.textMuted, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: onCloseReply,
+                      ),
+                    ],
+                  ),
+                ),
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: S.t('attachFile'),
+                    onPressed: canSend && !busy ? onPickFile : null,
+                    icon: const Icon(Icons.attach_file),
+                  ),
+                  Expanded(
+                    child: Focus(
+                      onKeyEvent: onKey,
+                      child: TextField(
+                        controller: input,
+                        focusNode: focus,
+                        enabled: canSend,
+                        minLines: 1,
+                        maxLines: 4,
+                        maxLength: 1000,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) => onSend(),
+                        decoration: InputDecoration(
+                          hintText: canSend
+                              ? S.t('typeMessage')
+                              : (joined ? S.t('keyExchanging') : S.t('joiningRoom')),
+                          counterText: '',
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton.filled(
+                    tooltip: S.t('typeMessage'),
+                    onPressed: canSend && !busy ? onSend : null,
+                    icon: const Icon(Icons.send),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
