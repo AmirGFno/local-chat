@@ -1505,3 +1505,166 @@ test('guests cannot touch the room password', async () => {
   guest.close();
   owner.ws.close();
 });
+
+// ------------------------------------------------------------ game lobbies
+
+/** Creates a lobby in `roomId` and returns its view. */
+async function createLobby(member, roomId, extra = {}) {
+  send(member.ws, { type: 'game_lobby_create', roomId, gameId: 'demo', ...extra });
+  return (await next(member.ws, 'game_lobby_created')).lobby;
+}
+
+test('a lobby starts with its creator as admin and one player seat', async () => {
+  const owner = await joinAs('Owner');
+  const roomId = await createRoom(owner);
+  const lobby = await createLobby(owner, roomId, { minPlayers: 2, maxPlayers: 3 });
+  assert.equal(lobby.gameId, 'demo');
+  assert.equal(lobby.adminId, owner.clientId);
+  assert.deepEqual(lobby.players.map((p) => p.clientId), [owner.clientId]);
+  assert.equal(lobby.status, 'waiting');
+  assert.equal(lobby.minPlayers, 2);
+  assert.equal(lobby.maxPlayers, 3);
+  assert.deepEqual(lobby.queue, []);
+  assert.deepEqual(lobby.spectators, []);
+
+  // The room hears about it through the list too.
+  send(owner.ws, { type: 'game_lobby_list', roomId });
+  const list = await next(owner.ws, 'game_lobbies');
+  assert.equal(list.lobbies.length, 1);
+  assert.equal(list.lobbies[0].lobbyId, lobby.lobbyId);
+  owner.ws.close();
+});
+
+test('a lobby fills up, then sends the next members to the queue', async () => {
+  const owner = await joinAs('Owner');
+  const roomId = await createRoom(owner);
+  const lobby = await createLobby(owner, roomId, { maxPlayers: 2 });
+
+  const second = await joinAs('Second');
+  send(second.ws, { type: 'join_room', roomId, publicKey: second.publicKey });
+  await next(second.ws, 'room_joined');
+
+  send(second.ws, { type: 'game_lobby_join', lobbyId: lobby.lobbyId });
+  const filled = await next(second.ws, 'game_lobby_state');
+  assert.equal(filled.lobby.players.length, 2);
+  // Two of two seats taken: the status says so.
+  assert.equal(filled.lobby.status, 'full');
+
+  const third = await joinAs('Third');
+  send(third.ws, { type: 'join_room', roomId, publicKey: third.publicKey });
+  await next(third.ws, 'room_joined');
+  send(third.ws, { type: 'game_lobby_join', lobbyId: lobby.lobbyId });
+  const queued = await next(third.ws, 'game_lobby_state');
+  assert.deepEqual(queued.lobby.queue.map((p) => p.clientId), [third.clientId]);
+  assert.equal(queued.lobby.players.length, 2);
+
+  // A player leaves: the head of the queue takes the free seat.
+  send(second.ws, { type: 'game_lobby_leave', lobbyId: lobby.lobbyId });
+  const promoted = await next(third.ws, 'game_lobby_state');
+  assert.deepEqual(promoted.lobby.players.map((p) => p.clientId), [owner.clientId, third.clientId]);
+  assert.deepEqual(promoted.lobby.queue, []);
+  third.ws.close();
+  second.ws.close();
+  owner.ws.close();
+});
+
+test('queue members become spectators when the game starts', async () => {
+  const owner = await joinAs('Owner');
+  const roomId = await createRoom(owner);
+  const lobby = await createLobby(owner, roomId, { minPlayers: 1, maxPlayers: 1 });
+
+  const extra = await joinAs('Extra');
+  send(extra.ws, { type: 'join_room', roomId, publicKey: extra.publicKey });
+  await next(extra.ws, 'room_joined');
+  send(extra.ws, { type: 'game_lobby_join', lobbyId: lobby.lobbyId });
+  assert.equal((await next(extra.ws, 'game_lobby_state')).lobby.queue.length, 1);
+
+  send(owner.ws, { type: 'game_lobby_start', lobbyId: lobby.lobbyId });
+  const playing = await next(owner.ws, 'game_lobby_state', (m) => m.lobby.status === 'playing');
+  assert.equal(playing.lobby.status, 'playing');
+  assert.deepEqual(playing.lobby.queue, []);
+  assert.deepEqual(playing.lobby.spectators.map((s) => s.clientId), [extra.clientId]);
+
+  // Joining a game in progress is watching, never playing.
+  const late = await joinAs('Late');
+  send(late.ws, { type: 'join_room', roomId, publicKey: late.publicKey });
+  await next(late.ws, 'room_joined');
+  send(late.ws, { type: 'game_lobby_join', lobbyId: lobby.lobbyId });
+  const watching = await next(late.ws, 'game_lobby_state');
+  assert.deepEqual(watching.lobby.players.map((p) => p.clientId), [owner.clientId]);
+  assert.equal(watching.lobby.spectators.length, 2);
+  late.ws.close();
+  extra.ws.close();
+  owner.ws.close();
+});
+
+test('only the admin starts or deletes, and only as a player', async () => {
+  const owner = await joinAs('Owner');
+  const roomId = await createRoom(owner);
+  const lobby = await createLobby(owner, roomId, { minPlayers: 1, maxPlayers: 2 });
+
+  const member = await joinAs('Member');
+  send(member.ws, { type: 'join_room', roomId, publicKey: member.publicKey });
+  await next(member.ws, 'room_joined');
+  send(member.ws, { type: 'game_lobby_join', lobbyId: lobby.lobbyId });
+  await next(member.ws, 'game_lobby_state');
+
+  // A plain player is not the admin.
+  send(member.ws, { type: 'game_lobby_start', lobbyId: lobby.lobbyId });
+  assert.match((await next(member.ws, 'error')).message, /admin/i);
+  send(member.ws, { type: 'game_lobby_delete', lobbyId: lobby.lobbyId });
+  assert.match((await next(member.ws, 'error')).message, /admin/i);
+
+  // Not enough players yet? The host says so.
+  const lonely = await createLobby(owner, roomId, { minPlayers: 3, maxPlayers: 4 });
+  send(owner.ws, { type: 'game_lobby_start', lobbyId: lonely.lobbyId });
+  assert.match((await next(owner.ws, 'error')).message, /enough players/i);
+
+  // An unknown lobby is refused.
+  send(owner.ws, { type: 'game_lobby_join', lobbyId: 'nope' });
+  assert.match((await next(owner.ws, 'error')).message, /Lobby not found/);
+
+  // Deleting tells the room the lobby is gone.
+  send(owner.ws, { type: 'game_lobby_delete', lobbyId: lobby.lobbyId });
+  const closed = await next(member.ws, 'game_lobby_closed');
+  assert.equal(closed.lobbyId, lobby.lobbyId);
+  assert.equal(closed.reason, 'deleted');
+  member.ws.close();
+  owner.ws.close();
+});
+
+test('lobbies reject bad capacity, wrong rooms and empty seats', async () => {
+  const owner = await joinAs('Owner');
+  const roomId = await createRoom(owner);
+  send(owner.ws, { type: 'game_lobby_create', roomId, gameId: 'demo', minPlayers: 5, maxPlayers: 2 });
+  assert.match((await next(owner.ws, 'error')).message, /capacity/i);
+  send(owner.ws, { type: 'game_lobby_create', roomId, gameId: 'demo', maxPlayers: 99 });
+  assert.match((await next(owner.ws, 'error')).message, /capacity/i);
+  send(owner.ws, { type: 'game_lobby_create', roomId, gameId: '' });
+  assert.match((await next(owner.ws, 'error')).message, /game id/i);
+
+  // A lobby disappears when its last player leaves.
+  const lobby = await createLobby(owner, roomId);
+  send(owner.ws, { type: 'game_lobby_leave', lobbyId: lobby.lobbyId });
+  const closed = await next(owner.ws, 'game_lobby_closed');
+  assert.equal(closed.reason, 'empty');
+  owner.ws.close();
+});
+
+test('a member who leaves the room leaves its lobbies too', async () => {
+  const owner = await joinAs('Owner');
+  const roomId = await createRoom(owner);
+  const lobby = await createLobby(owner, roomId, { maxPlayers: 2 });
+
+  const guest = await joinAs('Guest');
+  send(guest.ws, { type: 'join_room', roomId, publicKey: guest.publicKey });
+  await next(guest.ws, 'room_joined');
+  send(guest.ws, { type: 'game_lobby_join', lobbyId: lobby.lobbyId });
+  assert.equal((await next(guest.ws, 'game_lobby_state')).lobby.players.length, 2);
+
+  send(guest.ws, { type: 'leave_room', roomId });
+  const after = await next(owner.ws, 'game_lobby_state', (m) => m.lobby.players.length === 1);
+  assert.deepEqual(after.lobby.players.map((p) => p.clientId), [owner.clientId]);
+  guest.ws.close();
+  owner.ws.close();
+});

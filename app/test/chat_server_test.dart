@@ -686,6 +686,55 @@ void main() {
     await owner.close();
   });
 
+  test('a lobby fills up and promotes the queue when a seat frees', () async {
+    final owner = await _join(server.boundPort, 'owner3');
+    final (:roomId, :ownerToken) = await _createRoom(owner, 'lobby room');
+    expect(ownerToken, isNotEmpty);
+
+    owner.send({'type': 'game_lobby_create', 'roomId': roomId, 'gameId': 'demo', 'maxPlayers': 2});
+    final lobby = (await owner.next('game_lobby_created'))['lobby'] as Map;
+    final lobbyId = lobby['lobbyId'] as String;
+    expect(lobby['adminId'], owner.clientId);
+    expect((lobby['players'] as List).length, 1);
+    expect(lobby['status'], 'waiting');
+
+    final second = await _join(server.boundPort, 'second');
+    await _joinRoom(second, roomId);
+    second.send({'type': 'game_lobby_join', 'lobbyId': lobbyId});
+    expect(((await second.next('game_lobby_state'))['lobby'] as Map)['status'], 'full');
+
+    final third = await _join(server.boundPort, 'third');
+    await _joinRoom(third, roomId);
+    third.send({'type': 'game_lobby_join', 'lobbyId': lobbyId});
+    final queued = (await third.next('game_lobby_state'))['lobby'] as Map;
+    expect((queued['queue'] as List).length, 1);
+
+    // The seat of the player who leaves goes to the head of the queue.
+    second.send({'type': 'game_lobby_leave', 'lobbyId': lobbyId});
+    final promoted = (await third.next(
+      'game_lobby_state',
+      (m) => ((m['lobby'] as Map)['queue'] as List).isEmpty,
+    ))['lobby'] as Map;
+    expect((promoted['players'] as List).map((p) => (p as Map)['clientId']), contains(third.clientId));
+
+    // Only the admin starts, and starting turns the queue into spectators.
+    third.send({'type': 'game_lobby_start', 'lobbyId': lobbyId});
+    expect((await third.next('error'))['message'], contains('admin'));
+    owner.send({'type': 'game_lobby_start', 'lobbyId': lobbyId});
+    final playing = (await owner.next(
+      'game_lobby_state',
+      (m) => (m['lobby'] as Map)['status'] == 'playing',
+    ))['lobby'] as Map;
+    expect((playing['queue'] as List), isEmpty);
+
+    owner.send({'type': 'game_lobby_delete', 'lobbyId': lobbyId});
+    final closed = await third.next('game_lobby_closed');
+    expect(closed['reason'], 'deleted');
+    await third.close();
+    await second.close();
+    await owner.close();
+  });
+
 }
 
 String _fileId() => List<int>.generate(16, (_) => _rnd.nextInt(256))
