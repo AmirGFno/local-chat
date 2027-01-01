@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app/app_controller.dart';
 import '../i18n/strings.dart';
@@ -159,6 +160,14 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
+  /// Opens the global search (also on Ctrl+F, the shortcut a desktop user
+  /// reaches for).
+  void _openSearch() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const SearchScreen()),
+    );
+  }
+
   Future<void> _openRoom(String id, String name) async {
     if (!mounted) return;
     // Pause polling while the room is open; it restarts once we are back here.
@@ -239,13 +248,47 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
     final app = AppScope.of(context);
     final p = app.palette;
 
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): _openSearch,
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _openSearch,
+      },
+      child: Focus(
+        autofocus: true,
+        child: _scaffold(app, p),
+      ),
+    );
+  }
+
+  Widget _scaffold(AppController app, Palette p) {
     return Scaffold(
       appBar: AppBar(
         flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(S.t('roomsTitle'), maxLines: 1, overflow: TextOverflow.ellipsis),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(S.t('roomsTitle'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+                if (app.unread.totalUnread > 0) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: p.accent,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      localDigits(app.unread.totalUnread > 99 ? '99+' : '${app.unread.totalUnread}'),
+                      style: TextStyle(color: p.onAccent, fontSize: 11, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ],
+            ),
             if (app.localAddress != null)
               Text(
                 app.localAddress!,
@@ -260,11 +303,7 @@ class _RoomsScreenState extends State<RoomsScreen> with WidgetsBindingObserver {
           IconButton(
             tooltip: S.t('search'),
             icon: const Icon(Icons.search),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const SearchScreen()),
-              );
-            },
+            onPressed: _openSearch,
           ),
           IconButton(
             tooltip: S.t('refresh'),

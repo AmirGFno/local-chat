@@ -19,7 +19,8 @@
         reconnect: 'اتصال دوباره', noRooms: 'اتاقی نیست. یک اتاق بسازید.', waitingKey: 'در انتظار کلید اتاق…',
         joined: 'وارد شد', left: 'خارج شد', kicked: 'شما از اتاق حذف شدید', deleted: 'این اتاق حذف شد',
         cannotDecrypt: '[این پیام رمزگشایی نشد]', file: '[فایل — در برنامه باز کنید]', members: 'عضو',
-        nameNeeded: 'نام را وارد کنید', roomNeeded: 'نام اتاق را وارد کنید', noKey: 'کلید اتاق هنوز نرسیده است'
+        nameNeeded: 'نام را وارد کنید', roomNeeded: 'نام اتاق را وارد کنید', noKey: 'کلید اتاق هنوز نرسیده است',
+        typing: '{name} در حال نوشتن…', typingSomeone: 'کسی در حال نوشتن…'
       }
     : {
         title: 'Local chat — guest', name: 'Your name', enter: 'Enter', rooms: 'Rooms', refresh: 'Refresh',
@@ -28,7 +29,8 @@
         reconnect: 'Reconnect', noRooms: 'No rooms yet. Create one.', waitingKey: 'Waiting for the room key…',
         joined: 'joined', left: 'left', kicked: 'You were removed from the room', deleted: 'This room was deleted',
         cannotDecrypt: '[could not decrypt this message]', file: '[file — open it in the app]', members: 'members',
-        nameNeeded: 'Enter your name', roomNeeded: 'Enter a room name', noKey: 'The room key has not arrived yet'
+        nameNeeded: 'Enter your name', roomNeeded: 'Enter a room name', noKey: 'The room key has not arrived yet',
+        typing: '{name} is typing…', typingSomeone: 'Someone is typing…'
       };
 
   // ---------------------------------------------------------------- state
@@ -142,6 +144,29 @@
     $('key-state').textContent = text || '';
   }
 
+  var typingTimer = null;
+  // "X is typing…" for a few seconds, then it clears itself.
+  function showTyping(name) {
+    var box = $('typing');
+    if (!box) return;
+    box.textContent = '';
+    if (typingTimer) clearTimeout(typingTimer);
+    if (!name) { box.hidden = true; return; }
+    for (var i = 0; i < 3; i++) box.appendChild(document.createElement('i'));
+    box.appendChild(document.createTextNode(' ' + T.typing.replace('{name}', name)));
+    box.hidden = false;
+    typingTimer = setTimeout(function () { box.hidden = true; }, 4000);
+  }
+
+  var typingSentAt = 0;
+  function sendTyping() {
+    if (!roomId) return;
+    var now = Date.now();
+    if (now - typingSentAt < 3000) return;
+    typingSentAt = now;
+    send({ type: 'typing', roomId: roomId });
+  }
+
   function renderRoom() {
     var list = $('messages');
     list.textContent = '';
@@ -239,6 +264,9 @@
       case 'wrapped_key':
         onWrappedKey(msg);
         return;
+      case 'typing':
+        showTyping(msg.name || '');
+        return;
       case 'message':
         onChatMessage(msg);
         return;
@@ -257,6 +285,7 @@
   // ---------------------------------------------------------------- screens
   function showRooms() {
     roomId = null;
+    showTyping('');
     items = [];
     seen = new Set();
     members = new Map();
@@ -485,6 +514,7 @@
     $('name-form').addEventListener('submit', onEnter);
     $('create-form').addEventListener('submit', onCreate);
     $('send-form').addEventListener('submit', onSend);
+    $('text').addEventListener('input', sendTyping);
     $('refresh').addEventListener('click', function () { send({ type: 'list_rooms' }); });
     $('leave').addEventListener('click', function () {
       if (roomId) send({ type: 'leave_room' });

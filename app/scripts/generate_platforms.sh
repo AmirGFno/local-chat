@@ -170,7 +170,17 @@ class MainActivity : FlutterActivity() {
         notifyChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "local_chat/notify")
         notifyChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
-                "init" -> result.success(null)
+                "init" -> {
+                    // Ask once, at startup, instead of when the first message
+                    // arrives: a permission dialog in the middle of a chat is
+                    // confusing.
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
+                    }
+                    result.success(null)
+                }
                 "show" -> {
                     // Android 13+ only shows notifications with this permission.
                     if (Build.VERSION.SDK_INT >= 33 &&

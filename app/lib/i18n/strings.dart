@@ -443,6 +443,8 @@ class S {
     'openNotification': {'fa': 'باز کردن', 'en': 'Open'},
     'dismiss': {'fa': 'بستن', 'en': 'Dismiss'},
     'newMessagesBelow': {'fa': 'پیام جدید', 'en': 'New message'},
+    'newMessages': {'fa': 'پیام‌های تازه', 'en': 'New messages'},
+    'searchInRoom': {'fa': 'جستجو در این روم', 'en': 'Search this room'},
     'backupTitle': {'fa': 'پشتیبان‌گیری رمزنگاری‌شده', 'en': 'Encrypted backup'},
     'backupHint': {
       'fa': 'همه روم‌ها، کلیدها و پیام‌های همین دستگاه در یک فایل رمزنگاری‌شده با گذرواژه شما. بدون گذرواژه حتی یک پیام هم خوانده نمی‌شود.',

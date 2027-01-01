@@ -187,7 +187,19 @@ const String kGuestPageHtml = r'''<!doctype html>
   #room-view { flex: 1; min-height: 0; display: flex; }
   .chat-card { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 12px 12px; }
   .room-sub { font-size: 12.5px; color: var(--muted); }
-  .key-state { font-size: 12.5px; color: var(--muted); min-height: 1.2em; margin: 4px 2px 8px; }
+  .key-state { font-size: 12.5px; color: var(--muted); min-height: 1.2em; margin: 4px 2px 0; }
+  .typing {
+    display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted);
+    margin: 2px 2px 6px; font-style: italic;
+  }
+  .typing i {
+    width: 5px; height: 5px; border-radius: 50%; background: var(--accent);
+    display: inline-block; animation: blink 1.1s infinite ease-in-out;
+  }
+  .typing i:nth-child(2) { animation-delay: 0.16s; }
+  .typing i:nth-child(3) { animation-delay: 0.32s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .typing i { animation: none; opacity: 0.8; } }
   #messages {
     flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
     padding: 6px 2px 10px; scroll-behavior: smooth; overscroll-behavior: contain;
@@ -278,6 +290,7 @@ const String kGuestPageHtml = r'''<!doctype html>
           <button id="leave" class="btn ghost small" type="button"></button>
         </div>
         <div id="key-state" class="key-state"></div>
+        <div id="typing" class="typing" hidden></div>
         <ul id="messages"></ul>
         <form id="send-form">
           <input id="text" maxlength="4000" autocomplete="off">
@@ -325,7 +338,8 @@ const String kGuestPageHtml = r'''<!doctype html>
         reconnect: 'اتصال دوباره', noRooms: 'اتاقی نیست. یک اتاق بسازید.', waitingKey: 'در انتظار کلید اتاق…',
         joined: 'وارد شد', left: 'خارج شد', kicked: 'شما از اتاق حذف شدید', deleted: 'این اتاق حذف شد',
         cannotDecrypt: '[این پیام رمزگشایی نشد]', file: '[فایل — در برنامه باز کنید]', members: 'عضو',
-        nameNeeded: 'نام را وارد کنید', roomNeeded: 'نام اتاق را وارد کنید', noKey: 'کلید اتاق هنوز نرسیده است'
+        nameNeeded: 'نام را وارد کنید', roomNeeded: 'نام اتاق را وارد کنید', noKey: 'کلید اتاق هنوز نرسیده است',
+        typing: '{name} در حال نوشتن…', typingSomeone: 'کسی در حال نوشتن…'
       }
     : {
         title: 'Local chat — guest', name: 'Your name', enter: 'Enter', rooms: 'Rooms', refresh: 'Refresh',
@@ -334,7 +348,8 @@ const String kGuestPageHtml = r'''<!doctype html>
         reconnect: 'Reconnect', noRooms: 'No rooms yet. Create one.', waitingKey: 'Waiting for the room key…',
         joined: 'joined', left: 'left', kicked: 'You were removed from the room', deleted: 'This room was deleted',
         cannotDecrypt: '[could not decrypt this message]', file: '[file — open it in the app]', members: 'members',
-        nameNeeded: 'Enter your name', roomNeeded: 'Enter a room name', noKey: 'The room key has not arrived yet'
+        nameNeeded: 'Enter your name', roomNeeded: 'Enter a room name', noKey: 'The room key has not arrived yet',
+        typing: '{name} is typing…', typingSomeone: 'Someone is typing…'
       };
 
   // ---------------------------------------------------------------- state
@@ -448,6 +463,29 @@ const String kGuestPageHtml = r'''<!doctype html>
     $('key-state').textContent = text || '';
   }
 
+  var typingTimer = null;
+  // "X is typing…" for a few seconds, then it clears itself.
+  function showTyping(name) {
+    var box = $('typing');
+    if (!box) return;
+    box.textContent = '';
+    if (typingTimer) clearTimeout(typingTimer);
+    if (!name) { box.hidden = true; return; }
+    for (var i = 0; i < 3; i++) box.appendChild(document.createElement('i'));
+    box.appendChild(document.createTextNode(' ' + T.typing.replace('{name}', name)));
+    box.hidden = false;
+    typingTimer = setTimeout(function () { box.hidden = true; }, 4000);
+  }
+
+  var typingSentAt = 0;
+  function sendTyping() {
+    if (!roomId) return;
+    var now = Date.now();
+    if (now - typingSentAt < 3000) return;
+    typingSentAt = now;
+    send({ type: 'typing', roomId: roomId });
+  }
+
   function renderRoom() {
     var list = $('messages');
     list.textContent = '';
@@ -545,6 +583,9 @@ const String kGuestPageHtml = r'''<!doctype html>
       case 'wrapped_key':
         onWrappedKey(msg);
         return;
+      case 'typing':
+        showTyping(msg.name || '');
+        return;
       case 'message':
         onChatMessage(msg);
         return;
@@ -563,6 +604,7 @@ const String kGuestPageHtml = r'''<!doctype html>
   // ---------------------------------------------------------------- screens
   function showRooms() {
     roomId = null;
+    showTyping('');
     items = [];
     seen = new Set();
     members = new Map();
@@ -791,6 +833,7 @@ const String kGuestPageHtml = r'''<!doctype html>
     $('name-form').addEventListener('submit', onEnter);
     $('create-form').addEventListener('submit', onCreate);
     $('send-form').addEventListener('submit', onSend);
+    $('text').addEventListener('input', sendTyping);
     $('refresh').addEventListener('click', function () { send({ type: 'list_rooms' }); });
     $('leave').addEventListener('click', function () {
       if (roomId) send({ type: 'leave_room' });
