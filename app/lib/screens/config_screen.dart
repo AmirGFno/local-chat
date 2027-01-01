@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -8,6 +9,7 @@ import '../app/app_controller.dart';
 import '../i18n/strings.dart';
 import '../models/chat_item.dart';
 import '../services/backup_service.dart';
+import '../services/host_address.dart';
 import '../services/local_host.dart';
 import '../services/settings_store.dart';
 import '../theme/identity.dart';
@@ -45,10 +47,19 @@ class _ConfigScreenState extends State<ConfigScreen> {
     final app = AppScope.of(context);
     _host.text = app.host ?? SettingsStore.defaultHost();
     _name.text = app.name ?? '';
+    _host.addListener(_onHostEdited);
+    // The saved address may point at an old IP: read the current one.
+    unawaited(app.refreshLanIp());
+  }
+
+  /// Rebuilds so the hint under the field follows what is typed.
+  void _onHostEdited() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _host.removeListener(_onHostEdited);
     _host.dispose();
     _name.dispose();
     super.dispose();
@@ -56,6 +67,15 @@ class _ConfigScreenState extends State<ConfigScreen> {
 
   Future<void> _submit() async {
     final app = AppScope.of(context);
+    // Out-of-range port or an unreadable host: no point in dialling it.
+    final check = _checkHost(app);
+    if (check.isBlocking) {
+      setState(() {
+        _message = '${_problemText(check)}\n'
+            '${S.t('hostHintWithSuggestion', {'suggest': check.suggestion ?? app.suggestedHost})}';
+      });
+      return;
+    }
     final error = await app.submitConfig(
       host: _host.text,
       name: _name.text,
@@ -68,6 +88,114 @@ class _ConfigScreenState extends State<ConfigScreen> {
       return;
     }
     setState(() => _message = error);
+  }
+
+  HostCheck _checkHost(AppController app) => HostAddress.check(
+        _host.text,
+        lanIp: app.lanIp,
+        isWindows: Platform.isWindows,
+      );
+
+  /// Short description of a blocking problem with the typed address.
+  String _problemText(HostCheck check) {
+    switch (check.issue) {
+      case HostIssue.empty:
+        return S.t('hostRequired');
+      case HostIssue.badPort:
+        return S.t('hostBadPort');
+      case HostIssue.badFormat:
+      case HostIssue.missingScheme:
+      case HostIssue.notDefaultPort:
+      case HostIssue.staleIp:
+        return S.t('hostInvalid');
+    }
+  }
+
+  /// Puts [value] in the address field (the buttons under the hints use it).
+  void _adopt(String value) {
+    _host.text = value;
+    setState(() => _message = null);
+  }
+
+  /// What to show under the address field for the current [check], or null.
+  ({String text, String? action, String? target, bool warn})? _notice(
+    HostCheck check,
+    AppController app,
+  ) {
+    final suggestion = check.suggestion ?? app.suggestedHost;
+    switch (check.issue) {
+      case HostIssue.empty:
+        // Nothing typed yet: the hint would only be noise.
+        return null;
+      case HostIssue.badPort:
+        return (
+          text: '${S.t('hostBadPort')}\n${S.t('hostHintWithSuggestion', {'suggest': suggestion})}',
+          action: S.t('useSuggestedPort'),
+          target: suggestion,
+          warn: true,
+        );
+      case HostIssue.badFormat:
+        return (
+          text: '${S.t('hostInvalid')}\n${S.t('hostHintWithSuggestion', {'suggest': suggestion})}',
+          action: S.t('useSuggestedAddress'),
+          target: suggestion,
+          warn: true,
+        );
+      case HostIssue.staleIp:
+        return (
+          text: S.t('hostStaleIpHint', {'ip': check.currentIp ?? ''}),
+          action: S.t('useCurrentIp'),
+          target: suggestion,
+          warn: true,
+        );
+      case HostIssue.notDefaultPort:
+        return (
+          text: S.t('hostPortHint', {'port': '${check.url?.port ?? ''}'}),
+          action: S.t('useSuggestedPort'),
+          target: suggestion,
+          warn: true,
+        );
+      case HostIssue.missingScheme:
+        return (
+          text: S.t('hostSchemeHint'),
+          action: null,
+          target: null,
+          warn: false,
+        );
+    }
+  }
+
+  /// The address field and, right under it, what needs attention.
+  List<Widget> _hostField(AppController app, Palette p, bool busy) {
+    final check = _checkHost(app);
+    final notice = _notice(check, app);
+    return [
+      TextField(
+        controller: _host,
+        enabled: !busy,
+        keyboardType: TextInputType.url,
+        textDirection: TextDirection.ltr,
+        decoration: InputDecoration(
+          labelText: S.t('hostLabel'),
+          hintText: 'ws://192.168.1.50:8080',
+          suffixIcon: IconButton(
+            tooltip: S.t('resetAddress'),
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: busy ? null : _resetHost,
+          ),
+        ),
+      ),
+      if (notice != null) ...[
+        const SizedBox(height: 8),
+        _AddressNotice(
+          text: notice.text,
+          actionLabel: notice.action,
+          palette: p,
+          warn: notice.warn,
+          onAction: busy || notice.target == null ? null : () => _adopt(notice.target!),
+        ),
+      ],
+    ];
   }
 
   /// Resets the address field to this platform's default (loopback on
@@ -110,21 +238,7 @@ class _ConfigScreenState extends State<ConfigScreen> {
                         Text(S.t('setupIntro'), style: TextStyle(color: p.textMuted)),
                         const SizedBox(height: 20),
                       ],
-                      TextField(
-                        controller: _host,
-                        enabled: !busy,
-                        keyboardType: TextInputType.url,
-                        textDirection: TextDirection.ltr,
-                        decoration: InputDecoration(
-                          labelText: S.t('hostLabel'),
-                          hintText: 'ws://192.168.1.50:8080',
-                          suffixIcon: IconButton(
-                            tooltip: S.t('resetAddress'),
-                            icon: const Icon(Icons.refresh_rounded),
-                            onPressed: busy ? null : _resetHost,
-                          ),
-                        ),
-                      ),
+                      ..._hostField(app, p, busy),
                       const SizedBox(height: 14),
                       TextField(
                         controller: _name,
@@ -266,6 +380,71 @@ class _ConfigScreenState extends State<ConfigScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// A hint under the address field: what is wrong and the one-tap fix.
+class _AddressNotice extends StatelessWidget {
+  const _AddressNotice({
+    required this.text,
+    required this.actionLabel,
+    required this.palette,
+    required this.warn,
+    this.onAction,
+  });
+
+  final String text;
+  final String? actionLabel;
+  final Palette palette;
+  final bool warn;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = warn ? palette.danger : palette.textMuted;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                warn ? Icons.info_outline_rounded : Icons.lightbulb_outline_rounded,
+                size: 16,
+                color: color,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(text, style: TextStyle(color: color, fontSize: 12, height: 1.5)),
+              ),
+            ],
+          ),
+          if (actionLabel != null && onAction != null)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                onPressed: onAction,
+                icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                label: Text(actionLabel!),
+                style: TextButton.styleFrom(
+                  foregroundColor: palette.accent,
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

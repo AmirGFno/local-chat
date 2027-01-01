@@ -81,6 +81,35 @@ class S {
     'nameRequired': {'fa': 'نام نمایشی را وارد کنید.', 'en': 'Enter a display name.'},
     'hostRequired': {'fa': 'آدرس هاست را وارد کنید.', 'en': 'Enter the host address.'},
     'resetAddress': {'fa': 'بازنشانی به پیش‌فرض', 'en': 'Reset to default'},
+    'hostInvalid': {'fa': 'آدرس هاست درست نیست.', 'en': 'The host address is not valid.'},
+    'hostBadPort': {
+      'fa': 'پورت باید بین ۱ تا ۶۵۵۳۵ باشد و پورت سرور ۸۰۸۰ است.',
+      'en': 'The port must be between 1 and 65535; the server uses 8080.',
+    },
+    'hostHintWithSuggestion': {
+      'fa': 'آدرس باید شکل ws://IP:8080 داشته باشد. آدرس پیشنهادی: {suggest}',
+      'en': 'The address must look like ws://IP:8080. Try: {suggest}',
+    },
+    'connectHint': {
+      'fa': 'پورت درست ۸۰۸۰ است؛ مطمئن شوید سرور روی دستگاه میزبان روشن است. اگر باز هم وصل نشد، آدرس را بازنشانی کنید. آدرس پیشنهادی: {suggest}',
+      'en': 'The correct port is 8080 and the server must be running on the host machine. If it still fails, reset the address. Try: {suggest}',
+    },
+    'hostPortHint': {
+      'fa': 'پورت سرور ۸۰۸۰ است؛ این آدرس از پورت {port} استفاده می‌کند.',
+      'en': 'The server listens on 8080; this address uses port {port}.',
+    },
+    'hostSchemeHint': {
+      'fa': 'ws:// خودکار به ابتدای آدرس اضافه می‌شود.',
+      'en': 'ws:// is added in front of the address automatically.',
+    },
+    'hostStaleIpHint': {
+      'fa': 'IP فعلی این دستگاه {ip} است؛ آدرس ذخیره‌شده به یک IP قدیمی اشاره می‌کند.',
+      'en': 'This device is now {ip}; the saved address points at an old IP.',
+    },
+    'useCurrentIp': {'fa': 'استفاده از IP فعلی', 'en': 'Use current IP'},
+    'useSuggestedAddress': {'fa': 'استفاده از آدرس پیشنهادی', 'en': 'Use suggested address'},
+    'useSuggestedPort': {'fa': 'استفاده از پورت ۸۰۸۰', 'en': 'Use port 8080'},
+    'resetAndRetry': {'fa': 'بازنشانی آدرس و تلاش مجدد', 'en': 'Reset address & retry'},
     'resetAddressDone': {'fa': 'آدرس به پیش‌فرض برگردانده شد.', 'en': 'Address reset to default.'},
     'hostOnPhone': {
       'fa': 'این گوشی را میزبان گفتگو کن',

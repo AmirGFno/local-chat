@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../i18n/strings.dart';
 import '../server/chat_server.dart';
+import 'host_address.dart';
 import 'ws_service.dart';
 
 /// Error with a message that is already translated for the user.
@@ -188,10 +189,8 @@ class LocalHost {
   /// Windows goes back to the loopback address; other platforms go back to
   /// this device's current LAN address, or the documented sample address when
   /// no address can be found.
-  static String resetHostTarget(String? lanIp, {required bool isWindows}) {
-    if (isWindows) return 'ws://127.0.0.1:8080';
-    return lanIp == null || lanIp.isEmpty ? 'ws://192.168.1.104:8080' : 'ws://$lanIp:8080';
-  }
+  static String resetHostTarget(String? lanIp, {required bool isWindows}) =>
+      HostAddress.platformDefault(lanIp, isWindows: isWindows);
 
   /// Checks what answers on [port]. Our server answers `welcome` with the
   /// current protocol version to a join request.

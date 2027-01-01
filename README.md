@@ -162,6 +162,15 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 
 **صفحهٔ تنظیمات** (از صفحهٔ روم‌ها با آیکون چرخ‌دنده): آدرس هاست، نام نمایشی، تم و زبان. تغییر تم و زبان فوری اعمال و ذخیره می‌شود. تغییر آدرس یا نام، اتصال مجدد می‌سازد.
 
+### ۶٫۱ بررسی و اصلاح خودکار آدرس اتصال
+
+- **پورت:** پورت باید بین ۱ تا ۶۵۵۳۵ باشد؛ پورت سرور **۸۰۸۰** است. پورت خارج از این بازه یا آدرس ناخوانا پیش از اتصال رد می‌شود و آدرس پیشنهادی همان پلتفرم (`ws://127.0.0.1:8080` در ویندوز، `ws://<IP فعلی>:8080` در اندروید) با یک دکمه پیشنهاد می‌شود. پورتی غیر از ۸۰۸۰ فقط **هشدار** می‌دهد (چون هاست خود دستگاه می‌تواند روی ۸۰۸۱–۸۰۸۴ هم اجرا شود) با دکمهٔ «استفاده از پورت ۸۰۸۰».
+- **طرح آدرس:** اگر `ws://` نوشته نشده باشد (یا `http(s)://` باشد) خودکار به `ws://`/`wss://` تبدیل می‌شود و یک راهنمای کوتاه نشان داده می‌شود.
+- **IP قدیمی:** اگر آدرس ذخیره‌شده یک IP محلی است که با IP فعلی این دستگاه یکی نیست، کنار فیلد هشدار «IP فعلی این دستگاه … است» با دکمهٔ **استفاده از IP فعلی** می‌آید (پورت انتخابی حفظ می‌شود).
+- **پیام خطای اتصال:** علاوه بر جزئیات، همیشه این راهنما هم می‌آید: پورت درست ۸۰۸۰ است، سرور روی دستگاه میزبان روشن باشد، و اگر باز هم وصل نشد آدرس را بازنشانی کنید. در صفحهٔ خطا دکمهٔ **بازنشانی آدرس و تلاش مجدد** هست.
+- **دکمهٔ Reset** آیکون چرخش کنار فیلد: آدرس را به پیش‌فرض همین پلتفرم برمی‌گرداند و فوراً ذخیره می‌کند.
+- منطق این بررسی‌ها در `app/lib/services/host_address.dart` (بدون وابستگی به Flutter) است و `app/test/host_address_test.dart` آن را تست می‌کند: نرمال‌سازی، بازهٔ پورت، IP قدیمی، تبدیل `http(s)`، IPv6 و پیش‌فرض هر پلتفرم.
+
 ## ۷. تم‌ها و زبان
 
 - **تم هکری:** پس‌زمینهٔ سیاه-سبز، لهجهٔ سبز نئونی با سایهٔ درخشان، فونت JetBrains Mono، شبکهٔ متحرک و خط‌های اسکن.
@@ -313,6 +322,7 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 
 **Local Chat** is a Flutter app (Windows and Android) that talks to a WebSocket host on the LAN. Messages are end-to-end encrypted by default: the server stores and relays only ciphertext, kept in RAM with a cap of 100 messages per room. A room owner can turn that encryption off per room (a loud warning says the host can then read new messages, and messages encrypted before stay encrypted), and a room can carry a password that only gates joining — the host keeps a salted hash of it, never the password itself. Rooms are kept in RAM when they become empty; only the owner can delete a room (`delete_room`), rename it, or remove members. The owner token is given only to the creator and is kept in RAM by the app for the session.
 
+- **Server address checks**: a port outside 1..65535 (or an unreadable host) is refused before dialling with the platform default offered, a port other than 8080 shows a hint with "use port 8080", and a saved LAN IP that no longer matches the device offers "use current IP". Every connection error carries the 8080/is-the-server-on/reset advice, and Reset still returns to the platform default. Logic lives in `app/lib/services/host_address.dart` and is unit-tested in `app/test/host_address_test.dart`.
 - **Games and lobbies (no game shipped yet)**: the chat header has a gamepad button next to the pin. It opens a sheet with the bundled games (an empty state today, 2 columns on a phone and up to 8 on a desktop, shrinking with the window) and the active lobbies of the room. The host implements the full lobby protocol (`game_lobby_create/list/join/queue/leave/start/delete/state`) with capacity, a waiting queue, spectators, queue-to-player promotion and admin-only start/delete; the app mirrors it through `GameLobby`/`GameLobbyStatus` and `GameLobbyController`.
 - **Server** (`server/`): Node.js + `ws`. Run `npm install && npm start`, `npm test` runs the protocol tests.
 - **Windows build**: the release folder contains `server/` with `node_modules` and a portable `node.exe`. The app starts the bundled server (hidden) when port 8080 is closed and it points to this machine. It shows the LAN address to share.
