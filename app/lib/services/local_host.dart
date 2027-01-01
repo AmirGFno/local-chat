@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -521,12 +521,14 @@ class LocalHost {
   }
 }
 
-/// UTF-16 (wide) code units, as Windows APIs expect.
-Uint16List _toUtf16(String value) => Uint16List.fromList(value.codeUnits);
-
 /// Minimal Win32 bindings used to start the Node host without a console
 /// window. Only used on Windows; the call sites are guarded by
 /// `Platform.isWindows`.
+///
+/// Every function is resolved with [DynamicLibrary.lookupFunction], so each one
+/// has a native (ABI) signature and a Dart signature. Pointer-sized values
+/// (HANDLE, LPVOID) cross the boundary as `int` and are declared as [IntPtr] in
+/// the native signature, so they follow the platform (32 vs 64 bit).
 class _Win32 {
   _Win32._();
 
@@ -535,100 +537,178 @@ class _Win32 {
   /// from Windows-only code paths, so it is never loaded on other platforms.
   static final DynamicLibrary _lib = DynamicLibrary.open('kernel32.dll');
 
-  static final _CreateProcessW _createProcess =
-      _lib.lookup<dynamic>('CreateProcessW') as _CreateProcessW;
-  static final _CreateFileW _createFile =
-      _lib.lookup<dynamic>('CreateFileW') as _CreateFileW;
-  static final _SetHandleInformation _setHandleInformation =
-      _lib.lookup<dynamic>('SetHandleInformation') as _SetHandleInformation;
-  static final _CloseHandle _closeHandle =
-      _lib.lookup<dynamic>('CloseHandle') as _CloseHandle;
-  static final _WaitForSingleObject _waitForSingleObject =
-      _lib.lookup<dynamic>('WaitForSingleObject') as _WaitForSingleObject;
-  static final _GetLastError _getLastError =
-      _lib.lookup<dynamic>('GetLastError') as _GetLastError;
-  static final _TerminateProcess _terminateProcess =
-      _lib.lookup<dynamic>('TerminateProcess') as _TerminateProcess;
+  static final _CreateProcessWDart _createProcess =
+      _lib.lookupFunction<_CreateProcessWNative, _CreateProcessWDart>('CreateProcessW');
+  static final _CreateFileWDart _createFile =
+      _lib.lookupFunction<_CreateFileWNative, _CreateFileWDart>('CreateFileW');
+  static final _SetHandleInformationDart _setHandleInformation =
+      _lib.lookupFunction<_SetHandleInformationNative, _SetHandleInformationDart>(
+    'SetHandleInformation',
+  );
+  static final _CloseHandleDart _closeHandle =
+      _lib.lookupFunction<_CloseHandleNative, _CloseHandleDart>('CloseHandle');
+  static final _WaitForSingleObjectDart _waitForSingleObject =
+      _lib.lookupFunction<_WaitForSingleObjectNative, _WaitForSingleObjectDart>(
+    'WaitForSingleObject',
+  );
+  static final _GetLastErrorDart _getLastError =
+      _lib.lookupFunction<_GetLastErrorNative, _GetLastErrorDart>('GetLastError');
+  static final _TerminateProcessDart _terminateProcess =
+      _lib.lookupFunction<_TerminateProcessNative, _TerminateProcessDart>('TerminateProcess');
 
+  /// CreateFileW flags: GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+  /// OPEN_ALWAYS and FILE_ATTRIBUTE_NORMAL.
+  static const int _genericWrite = 0x40000000;
+  static const int _shareReadWrite = 0x1 | 0x2;
+  static const int _openAlways = 3;
+  static const int _fileAttributeNormal = 0x80;
+
+  /// HANDLE_FLAG_INHERIT: the child process must be able to use the handle.
+  static const int _handleFlagInherit = 0x1;
+
+  /// Opens (creating it when needed) [path] for the child's redirected output.
+  /// A handle of 0 means the file could not be opened.
   static int openFile(String path) {
-    final u16 = malloc.allocate<Uint16>(path.length + 1);
-    final typed = u16.asTypedList(path.length + 1);
-    typed.setAll(0, [...path.codeUnits, 0]);
-    final handle = _createFile(
-      u16,
-      0x40000000 as Uint32, // GENERIC_WRITE
-      0x7 as Uint32, // FILE_SHARE_READ | FILE_SHARE_WRITE
-      Pointer.null,
-      3 as Uint32, // OPEN_ALWAYS
-      0x80 as Uint32, // FILE_ATTRIBUTE_NORMAL
-      0 as Uint64,
-    );
-    malloc.free(u16);
-    // INVALID_HANDLE_VALUE (-1) means the file could not be opened.
-    return handle == 0xFFFFFFFFFFFFFFFF ? 0 : handle;
+    final name = path.toNativeUtf16();
+    try {
+      final handle = _createFile(
+        name,
+        _genericWrite,
+        _shareReadWrite,
+        nullptr,
+        _openAlways,
+        _fileAttributeNormal,
+        0,
+      );
+      // INVALID_HANDLE_VALUE (-1) means the file could not be opened.
+      return handle == -1 ? 0 : handle;
+    } finally {
+      malloc.free(name);
+    }
   }
 
   static bool setInherit(int handle) =>
-      _setHandleInformation(handle as Uint64, 1 as Uint32, 1 as Uint32) != 0;
+      _setHandleInformation(handle, _handleFlagInherit, _handleFlagInherit) != 0;
 
-  static bool closeHandle(int handle) => _closeHandle(handle as Uint64) != 0;
+  static bool closeHandle(int handle) => _closeHandle(handle) != 0;
 
-  static int waitForSingleObject(int handle, int ms) =>
-      _waitForSingleObject(handle as Uint64, ms as Uint32);
+  static int waitForSingleObject(int handle, int ms) => _waitForSingleObject(handle, ms);
 
   static int getLastError() => _getLastError();
 
-  static bool terminateProcess(int handle, int code) =>
-      _terminateProcess(handle as Uint64, code as Uint32) != 0;
+  static bool terminateProcess(int handle, int code) => _terminateProcess(handle, code) != 0;
 }
 
-/// Win32 types and signatures used above. Handles and numeric values use the
-/// dart:ffi native types (Uint32/Uint64); the [_Win32] wrapper methods take
-/// plain `int` and cast at the FFI boundary.
-typedef _CreateProcessW = Uint32 Function(
-  Pointer<Uint16> applicationName,
-  Pointer<Uint16> commandLine,
+// --------------------------------------------------------------- Win32 types
+
+/// Native (ABI) signatures. Only dart:ffi native types are allowed here.
+typedef _CreateProcessWNative = Int32 Function(
+  Pointer<Utf16> applicationName,
+  Pointer<Utf16> commandLine,
   Pointer<Void> processAttributes,
   Pointer<Void> threadAttributes,
-  Uint32 inheritHandles,
+  Int32 inheritHandles,
   Uint32 creationFlags,
-  Pointer<Uint16> environment,
-  Pointer<Uint16> currentDirectory,
+  Pointer<Utf16> environment,
+  Pointer<Utf16> currentDirectory,
   Pointer<_StartupInfoW> startupInfo,
-  Pointer<_ProcessInfo> processInfo,
+  Pointer<_ProcessInfo> processInformation,
 );
-typedef _CreateFileW = Uint64 Function(
-  Pointer<Uint16> fileName,
+typedef _CreateFileWNative = IntPtr Function(
+  Pointer<Utf16> fileName,
   Uint32 desiredAccess,
-  Uint32 shareFlags,
+  Uint32 shareMode,
   Pointer<Void> securityAttributes,
   Uint32 creationDisposition,
   Uint32 flagsAndAttributes,
-  Uint64 templateFile,
+  IntPtr templateFile,
 );
-typedef _SetHandleInformation = Uint32 Function(Uint64 handle, Uint32 flags, Uint32 values);
-typedef _CloseHandle = Uint32 Function(Uint64 handle);
-typedef _WaitForSingleObject = Uint32 Function(Uint64 handle, Uint32 milliseconds);
-typedef _GetLastError = Uint32 Function();
-typedef _TerminateProcess = Uint32 Function(Uint64 handle, Uint32 exitCode);
+typedef _SetHandleInformationNative = Int32 Function(
+  IntPtr handle,
+  Uint32 mask,
+  Uint32 flags,
+);
+typedef _CloseHandleNative = Int32 Function(IntPtr handle);
+typedef _WaitForSingleObjectNative = Uint32 Function(IntPtr handle, Uint32 milliseconds);
+typedef _GetLastErrorNative = Uint32 Function();
+typedef _TerminateProcessNative = Int32 Function(IntPtr handle, Uint32 exitCode);
 
-class _StartupInfoW extends Struct {
-  @Uint32() external int cb;
-  @Uint32() external int dwFlags;
-  @Int16() external int wShowWindow;
-  @Int16() external int cbReserved;
-  @Int16() external int wReserved;
-  @Int16() external int wReserved2;
-  @Uint64() external int hStdInput;
-  @Uint64() external int hStdOutput;
-  @Uint64() external int hStdError;
+/// Dart signatures of the same functions, as called from this file.
+typedef _CreateProcessWDart = int Function(
+  Pointer<Utf16> applicationName,
+  Pointer<Utf16> commandLine,
+  Pointer<Void> processAttributes,
+  Pointer<Void> threadAttributes,
+  int inheritHandles,
+  int creationFlags,
+  Pointer<Utf16> environment,
+  Pointer<Utf16> currentDirectory,
+  Pointer<_StartupInfoW> startupInfo,
+  Pointer<_ProcessInfo> processInformation,
+);
+typedef _CreateFileWDart = int Function(
+  Pointer<Utf16> fileName,
+  int desiredAccess,
+  int shareMode,
+  Pointer<Void> securityAttributes,
+  int creationDisposition,
+  int flagsAndAttributes,
+  int templateFile,
+);
+typedef _SetHandleInformationDart = int Function(int handle, int mask, int flags);
+typedef _CloseHandleDart = int Function(int handle);
+typedef _WaitForSingleObjectDart = int Function(int handle, int milliseconds);
+typedef _GetLastErrorDart = int Function();
+typedef _TerminateProcessDart = int Function(int handle, int exitCode);
+
+/// STARTUPINFOW, with the field order and alignment Windows expects, so that
+/// `hStdOutput`/`hStdError` are read from the right offsets when
+/// `STARTF_USESTDHANDLES` is set.
+final class _StartupInfoW extends Struct {
+  @Uint32()
+  external int cb;
+  external Pointer<Utf16> lpReserved;
+  external Pointer<Utf16> lpDesktop;
+  external Pointer<Utf16> lpTitle;
+  @Uint32()
+  external int dwX;
+  @Uint32()
+  external int dwY;
+  @Uint32()
+  external int dwXSize;
+  @Uint32()
+  external int dwYSize;
+  @Uint32()
+  external int dwXCountChars;
+  @Uint32()
+  external int dwYCountChars;
+  @Uint32()
+  external int dwFillAttribute;
+  @Uint32()
+  external int dwFlags;
+  @Uint16()
+  external int wShowWindow;
+  @Uint16()
+  external int cbReserved2;
+  external Pointer<Uint8> lpReserved2;
+  @IntPtr()
+  external int hStdInput;
+  @IntPtr()
+  external int hStdOutput;
+  @IntPtr()
+  external int hStdError;
 }
 
-class _ProcessInfo extends Struct {
-  @Uint64() external int hProcess;
-  @Uint64() external int hThread;
-  @Uint32() external int dwProcessId;
-  @Uint32() external int dwThreadId;
+/// PROCESS_INFORMATION: the two handles the caller must close, and the ids.
+final class _ProcessInfo extends Struct {
+  @IntPtr()
+  external int hProcess;
+  @IntPtr()
+  external int hThread;
+  @Uint32()
+  external int dwProcessId;
+  @Uint32()
+  external int dwThreadId;
 }
 
 /// Outcome of a Win32 process creation. [errorCode] is 0 on success; on
@@ -643,6 +723,7 @@ class _WindowsHostProcess {
 
   /// STARTF_USESTDHANDLES: use the handles from STARTUPINFO.
   /// CREATE_NO_WINDOW: the child gets no console window.
+  static const int _startfUseStdHandles = 0x100;
   static const int _createNoWindow = 0x08000000;
 
   static _SpawnOutcome start(
@@ -653,79 +734,79 @@ class _WindowsHostProcess {
     required String stdoutFile,
     required String stderrFile,
   }) {
-    final appName = _toUtf16(executable);
     final command = [
       executable.contains(' ') ? '"$executable"' : executable,
       ...args,
     ].join(' ');
-    final cmdLine = _toUtf16(command);
-    final cwd = _toUtf16(workingDirectory);
 
-    final appBuf = malloc.allocate<Uint16>(appName.length + 1);
-    appBuf.asTypedList(appName.length + 1).setAll(0, [...appName, 0]);
-    final cmdBuf = malloc.allocate<Uint16>(cmdLine.length + 1);
-    cmdBuf.asTypedList(cmdLine.length + 1).setAll(0, [...cmdLine, 0]);
-    final cwdBuf = malloc.allocate<Uint16>(cwd.length + 1);
-    cwdBuf.asTypedList(cwd.length + 1).setAll(0, [...cwd, 0]);
-
+    // Every native buffer is freed at the end, also when CreateProcess fails.
+    final appName = executable.toNativeUtf16();
+    final cmdLine = command.toNativeUtf16();
+    final cwd = workingDirectory.toNativeUtf16();
+    final env = _environmentBlock(environment);
+    final si = calloc.allocate<_StartupInfoW>(sizeOf<_StartupInfoW>());
+    final pi = calloc.allocate<_ProcessInfo>(sizeOf<_ProcessInfo>());
     final stdoutHandle = _Win32.openFile(stdoutFile);
     final stderrHandle = _Win32.openFile(stderrFile);
-    if (stdoutHandle != 0) _Win32.setInherit(stdoutHandle);
-    if (stderrHandle != 0) _Win32.setInherit(stderrHandle);
+    try {
+      if (stdoutHandle != 0) _Win32.setInherit(stdoutHandle);
+      if (stderrHandle != 0) _Win32.setInherit(stderrHandle);
 
-    final env = _environmentBlock(environment);
+      si.ref.cb = sizeOf<_StartupInfoW>();
+      si.ref.dwFlags = _startfUseStdHandles;
+      si.ref.hStdInput = 0;
+      si.ref.hStdOutput = stdoutHandle;
+      si.ref.hStdError = stderrHandle;
 
-    final si = _StartupInfoW();
-    si.cb = _StartupInfoW.sizeOf;
-    si.dwFlags = _startfUseStdHandles;
-    si.hStdInput = 0;
-    si.hStdOutput = stdoutHandle;
-    si.hStdError = stderrHandle;
-    final pi = _ProcessInfo();
+      final ok = _Win32._createProcess(
+        appName,
+        cmdLine,
+        nullptr,
+        nullptr,
+        1, // bInheritHandles: the hStd* handles must be inherited.
+        _createNoWindow,
+        env,
+        cwd,
+        si,
+        pi,
+      );
 
-    final ok = _Win32._createProcess(
-      appBuf,
-      cmdBuf,
-      Pointer.null,
-      Pointer.null,
-      1 as Uint32, // bInheritHandles: the hStd* handles must be inherited.
-      _createNoWindow as Uint32,
-      env,
-      cwdBuf,
-      si.ptr,
-      pi.ptr,
-    );
-
-    final outcome = ok != 0
-        ? _SpawnOutcome(pi.hProcess, pi.hThread, pi.dwProcessId, 0)
-        : _SpawnOutcome(0, 0, 0, _Win32.getLastError());
-
-    malloc.free(appBuf);
-    malloc.free(cmdBuf);
-    malloc.free(cwdBuf);
-    malloc.free(env);
-    if (stdoutHandle != 0) _Win32.closeHandle(stdoutHandle);
-    if (stderrHandle != 0) _Win32.closeHandle(stderrHandle);
-    return outcome;
+      return ok != 0
+          ? _SpawnOutcome(pi.ref.hProcess, pi.ref.hThread, pi.ref.dwProcessId, 0)
+          : _SpawnOutcome(0, 0, 0, _Win32.getLastError());
+    } finally {
+      calloc.free(pi);
+      calloc.free(si);
+      calloc.free(env);
+      malloc.free(cwd);
+      malloc.free(cmdLine);
+      malloc.free(appName);
+      // The child holds its own copy of the handles now.
+      if (stdoutHandle != 0) _Win32.closeHandle(stdoutHandle);
+      if (stderrHandle != 0) _Win32.closeHandle(stderrHandle);
+    }
   }
 
-  /// A null-terminated UTF-16 buffer of `"KEY=VALUE\0"` entries, ending with
-  /// an extra `\0`. The parent environment first, then the extra values so
-  /// they win.
-  static Pointer<Uint16> _environmentBlock(Map<String, String> extra) {
+  /// A double-null-terminated UTF-16 block of `"KEY=VALUE"` entries, as
+  /// CreateProcessW expects. The parent environment first, then the extra
+  /// values so they win.
+  static Pointer<Utf16> _environmentBlock(Map<String, String> extra) {
     final entries = <String>[
       for (final e in Platform.environment.entries) '${e.key}=${e.value}',
       for (final e in extra.entries) '${e.key}=${e.value}',
     ];
-    var size = 2; // the final double \0
-    for (final e in entries) size += (e.length + 1);
-    final block = malloc.allocate<Uint16>(size);
-    var ptr = block;
+    var size = 1; // the final \0 that ends the block
     for (final e in entries) {
-      final u16 = _toUtf16(e);
-      ptr.asTypedList(u16.length).setAll(0, u16);
-      ptr = ptr.offset(u16.length * 2);
+      size += e.length + 1; // the entry plus the \0 that follows it
     }
-    return block;
+    final block = calloc.allocate<Uint16>(sizeOf<Uint16>() * size);
+    final units = block.asTypedList(size);
+    var offset = 0;
+    for (final e in entries) {
+      final entry = e.codeUnits;
+      units.setRange(offset, offset + entry.length, entry);
+      offset += entry.length + 1; // the separator stays 0 (from calloc)
+    }
+    return block.cast<Utf16>();
   }
 }

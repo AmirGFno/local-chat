@@ -67,7 +67,9 @@ const List<int> _identityColors = [
   0xFF4F46E5, 0xFF0EA5E9, 0xFF10B981, 0xFFF59E0B, 0xFFEC4899, 0xFF8B5CF6,
   0xFF06B6D4, 0xFF16A34A, 0xFFDC2626, 0xFF9333EA, 0xFF0891B2, 0xFFCA8A04,
 ];
-const int _identityColorCount = 54;
+// The palette length can't be a const expression, so it is read at run time;
+// it stays equal to IDENTITY_COLORS.length in server/index.js.
+int get _identityColorCount => _identityColors.length;
 
 /// True when [value] is base64 that decodes to exactly [bytes] bytes.
 bool _isBase64OfLength(Object? value, int bytes) {
@@ -611,7 +613,7 @@ class ChatServer {
             'type': 'read_receipt', 'roomId': room.id, 'messageId': messageId, 'byId': client.id,
           });
         }
-        return {'type': 'read_receipt_handled', 'roomId': room.id, 'messageId': messageId};
+        return;
       }
 
       case 'pin': {
@@ -619,7 +621,13 @@ class ChatServer {
         final room = _rooms[data['roomId']];
         final messageId = data['messageId'];
         if (room == null || messageId is! String) return _sendError(client, 'Invalid message');
-        final target = room.messages.firstWhere((m) => m['id'] == messageId, orElse: () => null);
+        Map<String, dynamic>? target;
+        for (final m in room.messages) {
+          if (m['id'] == messageId) {
+            target = m;
+            break;
+          }
+        }
         if (target == null) return _sendError(client, 'Message not found');
         if (target['senderId'] != client.id && !_isOwnerToken(room, data['ownerToken'])) {
           return _sendError(client, 'Only the sender or the room owner can pin this message');
