@@ -11,6 +11,7 @@ import '../theme/palette.dart';
 enum RoomMenuAction {
   leave,
   copyLink,
+  search,
   members,
   rename,
   logo,
@@ -62,6 +63,7 @@ class RoomSheetItem {
 
 /// The items for the full room menu, by role. Pure so it can be tested.
 List<RoomSheetItem> roomSheetItems({required bool canManage}) => [
+      const RoomSheetItem(RoomMenuAction.search, Icons.search, 'searchInRoom'),
       const RoomSheetItem(RoomMenuAction.members, Icons.people_outline, 'membersTitle'),
       if (canManage) ...[
         const RoomSheetItem(RoomMenuAction.rename, Icons.edit_outlined, 'renameRoom'),

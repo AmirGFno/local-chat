@@ -15,6 +15,7 @@ import '../i18n/strings.dart';
 import '../models/room_icons.dart';
 import '../models/chat_item.dart';
 import '../services/room_controller.dart';
+import '../services/search_service.dart';
 import '../theme/identity.dart';
 import '../theme/palette.dart';
 import 'chat_room_menus.dart';
@@ -97,6 +98,11 @@ class _ChatScreenState extends State<ChatScreen> {
   Timer? _focusTimer;
   DateTime _lastTypingSent = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// The first message that arrived after this device last read the room. A
+  /// divider sits above it for this session, so the user sees where they left.
+  String? _unreadAnchor;
+  bool _unreadAnchorDone = false;
+
   /// A message from another device: badge, notification, and read state when the
   /// user is looking at the room.
   void _onForeignMessage(ChatItem item) {
@@ -143,6 +149,20 @@ class _ChatScreenState extends State<ChatScreen> {
     final wasNear = _nearBottom;
     setState(() {});
     if (wasNear) _scrollToEnd();
+    // Where the unread messages start, worked out once (markRead moves the
+    // position, so this has to be captured before the room is read).
+    if (!_unreadAnchorDone && _room.joined && _room.messages.isNotEmpty) {
+      _unreadAnchorDone = true;
+      final lastRead = _room.lastReadAt;
+      if (lastRead > 0) {
+        for (final item in _room.messages) {
+          if (item.referenceTime > lastRead) {
+            _unreadAnchor = item.id;
+            break;
+          }
+        }
+      }
+    }
     // Opening a room reads it: the badge clears and the position is saved.
     if (_room.joined && wasNear) _room.markRead();
     if (_room.roomMissing && !_restorePrompted) {
@@ -340,6 +360,8 @@ class _ChatScreenState extends State<ChatScreen> {
         _pickDeletedMode();
       case RoomMenuAction.deleteRoom:
         _confirmDelete();
+      case RoomMenuAction.search:
+        _searchInRoom();
       case RoomMenuAction.roomInfo:
         _showRoomInfo();
       case RoomMenuAction.requestHistory:
@@ -903,6 +925,30 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  /// Drops the reply preview (Escape).
+  void _clearReply() {
+    if (_replyTo != null && mounted) setState(() => _replyTo = null);
+  }
+
+  /// Search inside this room's messages (already decrypted in memory) and jump
+  /// to a hit. Nothing is read from disk and nothing is written.
+  Future<void> _searchInRoom() async {
+    final app = AppScope.read(context);
+    final roomName = _room.name.isEmpty ? widget.roomName : _room.name;
+    final id = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _RoomSearchDialog(
+        palette: app.palette,
+        roomId: widget.roomId,
+        roomName: roomName,
+        items: _room.messages,
+        selfCode: app.userCode,
+        selfId: app.ws.clientId,
+      ),
+    );
+    if (id != null && mounted) _jumpTo(id);
+  }
+
   void _showDetails(ChatItem item) {
     final p = AppScope.read(context).palette;
     final file = item.file;
@@ -1092,7 +1138,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 }
                                 final item = row as ChatItem;
                                 final key = _itemKeys.putIfAbsent(item.id, () => GlobalKey());
-                                return KeyedSubtree(
+                                final bubble = KeyedSubtree(
                                   key: key,
                                   child: _EnteringBubble(
                                     index: i,
@@ -1112,6 +1158,33 @@ class _ChatScreenState extends State<ChatScreen> {
                                       showTicks: p.showTicks && app.deliveryTicks,
                                     ),
                                   ),
+                                );
+                                if (item.id != _unreadAnchor) return bubble;
+                                return Column(
+                                  key: ValueKey<String>('unread-${item.id}'),
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(vertical: 8),
+                                      child: Row(
+                                        children: [
+                                          Expanded(child: Divider(color: p.accent.withValues(alpha: 0.45))),
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                                            child: Text(
+                                              S.t('newMessages'),
+                                              style: TextStyle(
+                                                color: p.accent,
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                          Expanded(child: Divider(color: p.accent.withValues(alpha: 0.45))),
+                                        ],
+                                      ),
+                                    ),
+                                    bubble,
+                                  ],
                                 );
                               },
                             ),
@@ -1215,7 +1288,14 @@ class _ChatScreenState extends State<ChatScreen> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _onBackPressed();
       },
-      child: Scaffold(
+      // Ctrl+F / Cmd+F searches this room, Escape clears a pending reply.
+      child: CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.keyF, control: true): _searchInRoom,
+          const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _searchInRoom,
+          const SingleActivator(LogicalKeyboardKey.escape): _clearReply,
+        },
+        child: Scaffold(
       appBar: AppBar(
         flexibleSpace: GlassBar(palette: AppScope.of(context).palette),
         title: Column(
@@ -1333,8 +1413,9 @@ class _ChatScreenState extends State<ChatScreen> {
       // The composer lives in the body column (see build): with this flag the
       // whole column is resized so the keyboard never covers the input field.
       resizeToAvoidBottomInset: true,
-    ),
-  );
+        ),
+      ),
+    );
   }
 }
 
@@ -2293,6 +2374,118 @@ class _DropAreaState extends State<_DropArea> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Search over the messages of the open room: the text is already decrypted
+/// here, so matches are instant and exact, and tapping one jumps to it.
+class _RoomSearchDialog extends StatefulWidget {
+  const _RoomSearchDialog({
+    required this.palette,
+    required this.roomId,
+    required this.roomName,
+    required this.items,
+    required this.selfCode,
+    required this.selfId,
+  });
+
+  final Palette palette;
+  final String roomId;
+  final String roomName;
+  final List<ChatItem> items;
+  final String selfCode;
+  final String? selfId;
+
+  @override
+  State<_RoomSearchDialog> createState() => _RoomSearchDialogState();
+}
+
+class _RoomSearchDialogState extends State<_RoomSearchDialog> {
+  final TextEditingController _input = TextEditingController();
+  late final SearchService _service = SearchService(
+    store: AppScope.read(context).store,
+    crypto: AppScope.read(context).crypto,
+    selfCode: widget.selfCode,
+    selfId: widget.selfId,
+  );
+  List<SearchHit> _hits = const [];
+  String _query = '';
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  void _run(String value) {
+    final query = value.trim();
+    setState(() {
+      _query = query;
+      _hits = query.isEmpty
+          ? const []
+          : _service.searchInRoom(widget.roomId, widget.roomName, widget.items, query);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return AlertDialog(
+      backgroundColor: p.card,
+      title: Text(S.t('searchInRoom')),
+      content: SizedBox(
+        width: 460,
+        height: 420,
+        child: Column(
+          children: [
+            TextField(
+              controller: _input,
+              autofocus: true,
+              onChanged: _run,
+              decoration: InputDecoration(
+                hintText: S.t('searchHint'),
+                prefixIcon: const Icon(Icons.search, size: 20),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: _query.isEmpty
+                  ? Center(child: Text(S.t('searchHint'), style: TextStyle(color: p.textMuted)))
+                  : _hits.isEmpty
+                      ? Center(child: Text(S.t('searchNoResults'), style: TextStyle(color: p.textMuted)))
+                      : ListView.builder(
+                          itemCount: _hits.length,
+                          itemBuilder: (context, i) {
+                            final hit = _hits[i];
+                            final time = DateTime.fromMillisecondsSinceEpoch(hit.timeMs).toLocal();
+                            final stamp = localDigits(
+                              '${time.day.toString().padLeft(2, '0')}/${time.month.toString().padLeft(2, '0')} '
+                              '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
+                            );
+                            return ListTile(
+                              dense: true,
+                              title: Text(
+                                hit.text,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: p.text, fontSize: 13.5),
+                              ),
+                              subtitle: Text(
+                                '${hit.mine ? S.t('you') : hit.senderName} • $stamp',
+                                style: TextStyle(color: p.textMuted, fontSize: 11.5),
+                              ),
+                              onTap: () => Navigator.pop(context, hit.messageId),
+                            );
+                          },
+                        ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(S.t('close'))),
+      ],
     );
   }
 }
