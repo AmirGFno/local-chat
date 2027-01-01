@@ -336,11 +336,9 @@ class LocalHost {
       if (!file.existsSync()) return '';
       const lines = 10;
       final all = file.readAsStringSync().split('\n');
-      final tail = all
-          .where((l) => l.trim().isNotEmpty)
-          .toList()
-          .takeLast(lines);
-      return tail.join('\n');
+      final nonEmpty = all.where((l) => l.trim().isNotEmpty).toList();
+      final start = nonEmpty.length > lines ? nonEmpty.length - lines : 0;
+      return nonEmpty.sublist(start).join('\n');
     } catch (_) {
       return '';
     }
@@ -522,6 +520,9 @@ class LocalHost {
   }
 }
 
+/// UTF-16 (wide) code units, as Windows APIs expect.
+Uint16List _toUtf16(String value) => value.toList().toUint16List();
+
 /// Minimal Win32 bindings used to start the Node host without a console
 /// window. Only used on Windows; the call sites are guarded by
 /// `Platform.isWindows`.
@@ -565,48 +566,48 @@ class _Win32 {
   }
 
   static bool setInherit(int handle) =>
-      _setHandleInformation(handle, 1, 1) != 0;
+      _setHandleInformation(handle as Uint64, 1, 1) != 0;
 
-  static bool closeHandle(int handle) => _closeHandle(handle) != 0;
+  static bool closeHandle(int handle) => _closeHandle(handle as Uint64) != 0;
 
   static int waitForSingleObject(int handle, int ms) =>
-      _waitForSingleObject(handle, ms);
+      _waitForSingleObject(handle as Uint64, ms as Uint32);
 
   static int getLastError() => _getLastError();
 
   static bool terminateProcess(int handle, int code) =>
-      _terminateProcess(handle, code) != 0;
+      _terminateProcess(handle as Uint64, code as Uint32) != 0;
 }
 
-/// Win32 types and signatures used above. Handles and numeric values are
-/// plain `int` (the platform native int, 64-bit on Windows), which dart:ffi
-/// accepts in function signatures.
-typedef _CreateProcessW = int Function(
+/// Win32 types and signatures used above. Handles and numeric values use the
+/// dart:ffi native types (Uint32/Uint64); the [_Win32] wrapper methods take
+/// plain `int` and cast at the FFI boundary.
+typedef _CreateProcessW = Uint32 Function(
   Pointer<Uint16> applicationName,
   Pointer<Uint16> commandLine,
   Pointer<Void> processAttributes,
   Pointer<Void> threadAttributes,
-  int inheritHandles,
-  int creationFlags,
+  Uint32 inheritHandles,
+  Uint32 creationFlags,
   Pointer<Uint16> environment,
   Pointer<Uint16> currentDirectory,
   Pointer<_StartupInfoW> startupInfo,
   Pointer<_ProcessInfo> processInfo,
 );
-typedef _CreateFileW = int Function(
+typedef _CreateFileW = Uint64 Function(
   Pointer<Uint16> fileName,
-  int desiredAccess,
-  int shareFlags,
+  Uint32 desiredAccess,
+  Uint32 shareFlags,
   Pointer<Void> securityAttributes,
-  int creationDisposition,
-  int flagsAndAttributes,
-  int templateFile,
+  Uint32 creationDisposition,
+  Uint32 flagsAndAttributes,
+  Uint64 templateFile,
 );
-typedef _SetHandleInformation = int Function(int handle, int flags, int values);
-typedef _CloseHandle = int Function(int handle);
-typedef _WaitForSingleObject = int Function(int handle, int milliseconds);
-typedef _GetLastError = int Function();
-typedef _TerminateProcess = int Function(int handle, int exitCode);
+typedef _SetHandleInformation = Uint32 Function(Uint64 handle, Uint32 flags, Uint32 values);
+typedef _CloseHandle = Uint32 Function(Uint64 handle);
+typedef _WaitForSingleObject = Uint32 Function(Uint64 handle, Uint32 milliseconds);
+typedef _GetLastError = Uint32 Function();
+typedef _TerminateProcess = Uint32 Function(Uint64 handle, Uint32 exitCode);
 
 class _StartupInfoW extends Struct {
   @Uint32() external int cb;
@@ -685,8 +686,8 @@ class _WindowsHostProcess {
       cmdBuf,
       Pointer.null,
       Pointer.null,
-      1, // bInheritHandles: the hStd* handles above must be inherited.
-      _createNoWindow,
+      1 as Uint32, // bInheritHandles: the hStd* handles must be inherited.
+      _createNoWindow as Uint32,
       env,
       cwdBuf,
       si.ptr,
@@ -725,7 +726,4 @@ class _WindowsHostProcess {
     }
     return block;
   }
-
-  /// UTF-16 (wide) code units, as Windows APIs expect.
-  static Uint16List _toUtf16(String value) => value.toList().toUint16List();
 }
