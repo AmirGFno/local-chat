@@ -82,6 +82,9 @@ class AppController extends ChangeNotifier {
   /// Permanent identity of this device (see SettingsStore.loadOrCreateUserCode).
   String userCode = '';
 
+  /// This device's chosen bundled avatar id (null means identity circle).
+  String? avatarId;
+
   /// True while the host is starting or stopping.
   bool hostBusy = false;
 
@@ -135,6 +138,7 @@ class AppController extends ChangeNotifier {
     font = await _store.loadFont();
     saveFilesLocally = await _store.loadSaveFilesLocally();
     userCode = await _store.loadOrCreateUserCode();
+    avatarId = await store.readAvatar();
     for (final t in const ['hacker', 'clean', 'bluepink', 'mono', 'normaldark', 'neonlight', 'glass', 'telegram']) {
       final bg = await _store.loadChatBackground(t);
       if (bg != null) chatBackgrounds[t] = bg;
@@ -252,7 +256,8 @@ class AppController extends ChangeNotifier {
         await _refreshLocalAddress();
       }
       progress = null;
-      await ws.connect(url, userName, crypto.publicKeyB64, userCode: userCode);
+      await ws.connect(url, userName, crypto.publicKeyB64,
+          userCode: userCode, avatarId: avatarId);
       // Rooms deleted on the host while this device was away: drop them here.
       await _dropDeletedRooms(ws.deletedRoomIds);
       _watchTombstones();

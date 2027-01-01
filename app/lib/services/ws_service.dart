@@ -34,6 +34,12 @@ class WsService {
   /// This device's permanent user code (sent on join).
   String? userCode;
 
+  /// This device's bundled avatar id (sent on join). Null means identity circle.
+  String? avatarId;
+
+  /// This device's stable identity colour index (from the welcome).
+  int colorIndex = 0;
+
   /// Rooms the host has deleted, as announced in the last welcome.
   List<String> deletedRoomIds = const [];
 
@@ -49,8 +55,10 @@ class WsService {
   bool get isConnected => status.value == ConnStatus.connected;
 
   /// Connects to [url], joins with [name] and [publicKey]. Throws on failure.
-  Future<void> connect(String url, String name, String publicKey, {String? userCode}) async {
+  Future<void> connect(String url, String name, String publicKey,
+      {String? userCode, String? avatarId}) async {
     this.userCode = userCode;
+    this.avatarId = avatarId;
     await disconnect();
     lastError = null;
     status.value = ConnStatus.connecting;
@@ -73,6 +81,7 @@ class WsService {
         'name': name,
         'publicKey': publicKey,
         if (userCode != null) 'userCode': userCode,
+        if (avatarId != null) 'avatarId': avatarId,
       }));
       await welcome.future.timeout(const Duration(seconds: 8));
       status.value = ConnStatus.connected;
@@ -108,6 +117,8 @@ class WsService {
       // stream after connect, so the deleted-room list is read from this field.
       final deleted = msg['deletedRoomIds'];
       deletedRoomIds = deleted is List ? deleted.whereType<String>().toList() : <String>[];
+      final ci = msg['colorIndex'];
+      if (ci is int) colorIndex = ci;
       if (!welcome.isCompleted) welcome.complete();
       // Listeners need the welcome too: it carries the deleted-room list.
       _controller.add(msg);

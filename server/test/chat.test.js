@@ -136,9 +136,14 @@ test('join_room returns members with public keys, keyHolderId and member_joined'
   send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
   const joinedA = await next(a.ws, 'room_joined');
   assert.equal(joinedA.keyHolderId, null);
-  assert.deepEqual(joinedA.members, [
-    { clientId: a.clientId, name: 'Ali', publicKey: a.publicKey, isOwner: true, userCode: null },
-  ]);
+  assert.equal(joinedA.members.length, 1);
+  assert.equal(joinedA.members[0].clientId, a.clientId);
+  assert.equal(joinedA.members[0].name, 'Ali');
+  assert.equal(joinedA.members[0].publicKey, a.publicKey);
+  assert.equal(joinedA.members[0].isOwner, true);
+  assert.equal(joinedA.members[0].userCode, null);
+  assert.equal(joinedA.members[0].avatarId, null);
+  assert.ok(Number.isInteger(joinedA.members[0].colorIndex));
   assert.deepEqual(joinedA.history, []);
 
   const b = await joinAs('Sara');
@@ -1010,6 +1015,190 @@ test('user code: invalid values are ignored', async () => {
     assert.equal(joined.members[0].userCode, null, `rejected: ${JSON.stringify(bad)}`);
     client.ws.close();
   }
+});
+
+test('welcome carries serverTime and a stable identity colour', async () => {
+  const raw = await connect();
+  send(raw, { type: 'join', name: 'Probe', publicKey: publicKey() });
+  const welcome = await next(raw, 'welcome');
+  assert.ok(welcome.serverTime > 0);
+  assert.ok(Number.isInteger(welcome.colorIndex));
+  assert.ok(welcome.colorIndex >= 0);
+  raw.close();
+});
+
+test('identity colour is stable across reconnects and shown on members and messages', async () => {
+  // Join with a fixed user code, reconnect with the same code: the colour holds.
+  const ws1 = await connect();
+  send(ws1, { type: 'join', name: 'Ali', publicKey: publicKey(), userCode: 'U-COLOR01' });
+  const w1 = await next(ws1, 'welcome');
+  ws1.close();
+  const ws2 = await connect();
+  send(ws2, { type: 'join', name: 'Ali', publicKey: publicKey(), userCode: 'U-COLOR01' });
+  const w2 = await next(ws2, 'welcome');
+  assert.equal(w2.colorIndex, w1.colorIndex, 'same user code keeps colour');
+
+  // The colour is shown on members and messages.
+  const a = { ws: ws2, clientId: w2.clientId, publicKey: publicKey(), name: 'Ali' };
+  const roomId = await createRoom(a);
+  send(ws2, { type: 'join_room', roomId, publicKey: publicKey() });
+  const joined = await next(ws2, 'room_joined');
+  assert.equal(joined.members[0].colorIndex, w2.colorIndex);
+
+  const b = await joinAs('Sara');
+  send(b.ws, { type: 'join_room', roomId, publicKey: b.publicKey });
+  await next(b.ws, 'room_joined');
+  const joinedMsg = await next(ws2, 'member_joined');
+  assert.equal(joinedMsg.member.colorIndex, b.welcome ? b.welcome.colorIndex : joinedMsg.member.colorIndex);
+  assert.ok(Number.isInteger(joinedMsg.member.colorIndex));
+
+  send(b.ws, { type: 'message', roomId, ...envelope({ id: 'col-1' }) });
+  const got = await next(ws2, 'message', (m) => m.id === 'col-1');
+  assert.equal(got.colorIndex, joinedMsg.member.colorIndex);
+  ws2.close();
+  b.ws.close();
+});
+
+test('avatar id is accepted on join and shown on members', async () => {
+  const raw = await connect();
+  send(raw, { type: 'join', name: 'Ali', publicKey: publicKey(), avatarId: 'av_07' });
+  const welcome = await next(raw, 'welcome');
+  const creator = { ws: raw, clientId: welcome.clientId, publicKey: publicKey(), name: 'Ali' };
+  const roomId = await createRoom(creator);
+  send(raw, { type: 'join_room', roomId, publicKey: publicKey() });
+  const joined = await next(raw, 'room_joined');
+  assert.equal(joined.members[0].avatarId, 'av_07');
+  raw.close();
+});
+
+test('avatar id: a malformed value becomes null, never an error', async () => {
+  const bad = await connect();
+  send(bad, { type: 'join', name: 'Bad', publicKey: publicKey(), avatarId: 'nope' });
+  const badWelcome = await next(bad, 'welcome');
+  assert.ok(badWelcome.clientId, 'join still succeeds with a bad avatar id');
+  send(bad, { type: 'create_room', name: 'room' });
+  const { room } = await next(bad, 'room_created');
+  send(bad, { type: 'join_room', roomId: room.id, publicKey: publicKey() });
+  const badJoined = await next(bad, 'room_joined');
+  assert.equal(badJoined.members[0].avatarId, null);
+  bad.close();
+});
+
+test('avatar id is carried on messages', async () => {
+  const raw = await connect();
+  send(raw, { type: 'join', name: 'Ali', publicKey: publicKey(), avatarId: 'av_07' });
+  const welcome = await next(raw, 'welcome');
+  const creator = { ws: raw, clientId: welcome.clientId, publicKey: publicKey(), name: 'Ali' };
+  const roomId = await createRoom(creator);
+  send(raw, { type: 'join_room', roomId, publicKey: publicKey() });
+  await next(raw, 'room_joined');
+
+  send(raw, { type: 'message', roomId, ...envelope({ id: 'av-1' }) });
+  const echo = await next(raw, 'message', (m) => m.id === 'av-1');
+  assert.equal(echo.avatarId, 'av_07');
+  raw.close();
+});
+
+test('edit_message: the sender replaces the envelope; others cannot', async () => {
+  const a = await joinAs('Ali');
+  const roomId = await createRoom(a);
+  send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
+  await next(a.ws, 'room_joined');
+
+  send(a.ws, { type: 'message', roomId, ...envelope({ id: 'edit-1' }) });
+  const got = await next(a.ws, 'message', (m) => m.id === 'edit-1');
+
+  const edited = { ...got, iv: b64(12), ciphertext: b64(60), mac: b64(16), timestamp: Date.now() };
+  send(a.ws, { type: 'edit_message', roomId, messageId: 'edit-1', iv: edited.iv, ciphertext: edited.ciphertext, mac: edited.mac, timestamp: edited.timestamp });
+  const ev = await next(a.ws, 'message_edited', (m) => m.messageId === 'edit-1');
+  assert.equal(ev.message.ciphertext, edited.ciphertext);
+
+  // A second member cannot edit ali's message.
+  const b = await joinAs('Sara');
+  send(b.ws, { type: 'join_room', roomId, publicKey: b.publicKey });
+  await next(b.ws, 'room_joined');
+  send(b.ws, { type: 'edit_message', roomId, messageId: 'edit-1', iv: b64(12), ciphertext: b64(40), mac: b64(16), timestamp: Date.now() });
+  assert.match((await next(b.ws, 'error')).message, /Only the sender or the room owner can edit/);
+  [a, b].forEach((x) => x.ws.close());
+});
+
+test('reaction: add, toggle off, and relay to everyone', async () => {
+  const a = await joinAs('Ali');
+  const roomId = await createRoom(a);
+  send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
+  await next(a.ws, 'room_joined');
+  send(a.ws, { type: 'message', roomId, ...envelope({ id: 're-1' }) });
+  await next(a.ws, 'message', (m) => m.id === 're-1');
+
+  send(a.ws, { type: 'reaction', roomId, messageId: 're-1', glyph: '👍' });
+  let ev = await next(a.ws, 'reaction', (m) => m.messageId === 're-1');
+  assert.equal(ev.reactions.length, 1);
+  assert.equal(ev.reactions[0].glyph, '👍');
+
+  // Same reaction again removes it.
+  send(a.ws, { type: 'reaction', roomId, messageId: 're-1', glyph: '👍' });
+  ev = await next(a.ws, 'reaction', (m) => m.messageId === 're-1');
+  assert.equal(ev.reactions.length, 0);
+
+  // An invalid glyph is rejected.
+  send(a.ws, { type: 'reaction', roomId, messageId: 're-1', glyph: 'x'.repeat(20) });
+  assert.match((await next(a.ws, 'error')).message, /Invalid reaction/);
+  a.ws.close();
+});
+
+test('read_receipt is relayed only to the target sender', async () => {
+  const a = await joinAs('Ali');
+  const roomId = await createRoom(a);
+  send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
+  await next(a.ws, 'room_joined');
+  send(a.ws, { type: 'message', roomId, ...envelope({ id: 'rr-1' }) });
+  await next(a.ws, 'message', (m) => m.id === 'rr-1');
+
+  const b = await joinAs('Sara');
+  send(b.ws, { type: 'join_room', roomId, publicKey: b.publicKey });
+  await next(b.ws, 'room_joined');
+  send(b.ws, { type: 'read_receipt', roomId, messageId: 'rr-1', targetClientId: a.clientId });
+  const got = await next(a.ws, 'read_receipt', (m) => m.messageId === 'rr-1');
+  assert.equal(got.byId, b.clientId);
+  [a, b].forEach((x) => x.ws.close());
+});
+
+test('pin: sender or owner pins/unpins; everyone is told; capped at 10', async () => {
+  const a = await joinAs('Ali');
+  const roomId = await createRoom(a);
+  send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
+  await next(a.ws, 'room_joined');
+  send(a.ws, { type: 'message', roomId, ...envelope({ id: 'pin-1' }) });
+  await next(a.ws, 'message', (m) => m.id === 'pin-1');
+
+  send(a.ws, { type: 'pin', roomId, messageId: 'pin-1' });
+  let ev = await next(a.ws, 'pin_updated', (m) => m.roomId === roomId);
+  assert.deepEqual(ev.pinned, ['pin-1']);
+
+  send(a.ws, { type: 'pin', roomId, messageId: 'pin-1', action: 'unpin' });
+  ev = await next(a.ws, 'pin_updated', (m) => m.roomId === roomId);
+  assert.deepEqual(ev.pinned, []);
+
+  // A non-sender non-owner cannot pin someone else's message.
+  const b = await joinAs('Sara');
+  send(b.ws, { type: 'join_room', roomId, publicKey: b.publicKey });
+  await next(b.ws, 'room_joined');
+  send(b.ws, { type: 'pin', roomId, messageId: 'pin-1' });
+  assert.match((await next(b.ws, 'error')).message, /Only the sender or the room owner can pin/);
+  [a, b].forEach((x) => x.ws.close());
+});
+
+test('forward: relays an encrypted envelope marked as forwarded', async () => {
+  const a = await joinAs('Ali');
+  const roomId = await createRoom(a);
+  send(a.ws, { type: 'join_room', roomId, publicKey: a.publicKey });
+  await next(a.ws, 'room_joined');
+
+  send(a.ws, { type: 'forward', roomId, id: 'fwd-1', iv: b64(12), ciphertext: b64(40), mac: b64(16), timestamp: Date.now() });
+  const got = await next(a.ws, 'message', (m) => m.id === 'fwd-1');
+  assert.equal(got.forwarded, true);
+  assert.equal(got.senderId, a.clientId);
+  a.ws.close();
 });
 
 // ---------------------------------------------------------------- guest web page

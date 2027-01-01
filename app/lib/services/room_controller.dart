@@ -48,6 +48,8 @@ class RoomMember {
     required this.publicKey,
     this.isOwner = false,
     this.userCode,
+    this.avatarId,
+    this.colorIndex = 0,
   });
 
   factory RoomMember.fromJson(Map<String, dynamic> json) {
@@ -57,6 +59,8 @@ class RoomMember {
       publicKey: json['publicKey'] as String,
       isOwner: json['isOwner'] == true,
       userCode: json['userCode'] as String?,
+      avatarId: json['avatarId'] as String?,
+      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -66,6 +70,10 @@ class RoomMember {
   final bool isOwner;
   /// Permanent user code of this member (null for older apps).
   final String? userCode;
+  /// The member's bundled avatar id (null means identity-colour circle).
+  final String? avatarId;
+  /// The member's stable identity colour index.
+  final int colorIndex;
 }
 
 /// A one-off notice for the chat screen (snackbar), optionally closing the room.
@@ -157,6 +165,7 @@ class RoomController extends ChangeNotifier {
     required this.store,
     required this.roomId,
     required this.saveFilesLocally,
+    this.avatarId,
   }) {
     _sub = ws.messages.listen(_onMessage);
     _init();
@@ -168,6 +177,8 @@ class RoomController extends ChangeNotifier {
   final String roomId;
   /// Read at save time: when false, file contents are not written to disk.
   final bool Function() saveFilesLocally;
+  /// This device's bundled avatar id (sent on join). Null means identity circle.
+  final String? avatarId;
 
   final Map<String, RoomMember> members = {};
   final List<ChatItem> messages = [];
@@ -183,6 +194,17 @@ class RoomController extends ChangeNotifier {
   /// Room logo id (see room_icons.dart). Only the owner changes it.
   String roomIcon = kDefaultRoomIcon;
 
+  /// Ids of pinned messages in this room (synced by the server).
+  final Set<String> pinned = {};
+
+  /// Clock skew: server clock minus local clock, in milliseconds. Updated from
+  /// the welcome's serverTime, so timestamps can be displayed and ordered with
+  /// the server's clock. Recomputed on every (re)connect.
+  int clockSkew = 0;
+
+  /// This device's stable identity colour index (from the welcome).
+  int colorIndex = 0;
+
   JoinState joinState = JoinState.joining;
   KeyState keyState = KeyState.exchanging;
   String? joinError;
@@ -190,6 +212,9 @@ class RoomController extends ChangeNotifier {
 
   /// Set when the host does not know this room (restart, or the last member left).
   bool roomMissing = false;
+
+  /// Current unread count for this room (messages from others since last read).
+  int unread = 0;
 
   final StreamController<RoomEvent> _events = StreamController<RoomEvent>.broadcast();
   final Random _random = Random.secure();
@@ -287,6 +312,17 @@ class RoomController extends ChangeNotifier {
   void _onMessage(Map<String, dynamic> msg) {
     if (_disposed) return;
     final type = msg['type'];
+    if (type == 'welcome') {
+      // Clock sync: the server's clock minus ours, kept for display/ordering.
+      final serverTime = msg['serverTime'];
+      if (serverTime is int) {
+        clockSkew = serverTime - DateTime.now().millisecondsSinceEpoch;
+      }
+      final ci = msg['colorIndex'];
+      if (ci is int) colorIndex = ci;
+      _changed();
+      return;
+    }
     if (type == 'error') {
       final text = msg['message']?.toString() ?? S.t('connectFailed');
       if (joinState == JoinState.joining) {
@@ -322,6 +358,14 @@ class RoomController extends ChangeNotifier {
         _onKeyRequest(msg);
       case 'message':
         _onIncoming(msg);
+      case 'message_edited':
+        _onMessageEdited(msg);
+      case 'reaction':
+        _onReaction(msg);
+      case 'read_receipt':
+        _onReadReceipt(msg);
+      case 'pin_updated':
+        _onPinUpdated(msg);
       case 'room_deleted':
         _close();
       case 'room_renamed':
@@ -386,6 +430,10 @@ class RoomController extends ChangeNotifier {
       isOwner = msg['isOwner'] == true;
       deletedMessageMode = normalizeDeletedMode(msg['deletedMessageMode']);
       roomIcon = normalizeRoomIcon(msg['roomIcon']);
+      // Pinned ids and reactions synced by the host.
+      pinned.clear();
+      pinned.addAll(_stringList(msg['pinned']));
+      _applyReactions(msg['reactions']);
 
       joinState = JoinState.joined;
       joinError = null;
@@ -412,7 +460,89 @@ class RoomController extends ChangeNotifier {
     final id = msg['messageId'];
     if (id is! String) return;
     _applyDeletedIds([id]);
+    pinned.remove(id);
     _changed();
+  }
+
+  void _onMessageEdited(Map<String, dynamic> msg) {
+    final id = msg['messageId'];
+    if (id is! String) return;
+    final raw = msg['message'];
+    if (raw is! Map) return;
+    final index = messages.indexWhere((item) => item.id == id);
+    if (index < 0) return;
+    final updated = _parseRecord(raw.cast<String, dynamic>());
+    if (updated == null) return;
+    final previous = messages[index];
+    updated.edited = true;
+    updated.transferProgress = previous.transferProgress;
+    updated.caption = previous.caption;
+    updated.reactions.addAll(previous.reactions);
+    updated.mentions.addAll(previous.mentions);
+    messages[index] = updated;
+    _persistIndex(index);
+    _changed();
+  }
+
+  void _onReaction(Map<String, dynamic> msg) {
+    final id = msg['messageId'];
+    if (id is! String) return;
+    final reactions = msg['reactions'];
+    if (reactions is! List) return;
+    final index = messages.indexWhere((item) => item.id == id);
+    if (index < 0) return;
+    final item = messages[index];
+    item.reactions.clear();
+    for (final raw in reactions) {
+      if (raw is Map) {
+        final glyph = raw['glyph'];
+        final sender = raw['senderId']?.toString() ?? '';
+        if (glyph is String && sender.isNotEmpty) {
+          item.reactions.putIfAbsent(glyph, () => []).add(sender);
+        }
+      }
+    }
+    _changed();
+  }
+
+  void _onReadReceipt(Map<String, dynamic> msg) {
+    final id = msg['messageId'];
+    if (id is! String) return;
+    final index = messages.indexWhere((item) => item.id == id);
+    if (index < 0) return;
+    if (!messages[index].seenByMe) {
+      messages[index].seenByMe = true;
+      _changed();
+    }
+  }
+
+  void _onPinUpdated(Map<String, dynamic> msg) {
+    pinned.clear();
+    pinned.addAll(_stringList(msg['pinned']));
+    _changed();
+  }
+
+  /// Copies reactions from a synced message onto the matching message.
+  void _applyReactions(Object? raw) {
+    if (raw is! Map) return;
+    for (final entry in raw.entries) {
+      final id = entry.key.toString();
+      final reactions = entry.value;
+      if (reactions is! List) continue;
+      final index = messages.indexWhere((item) => item.id == id);
+      if (index < 0) continue;
+      final item = messages[index];
+      item.reactions.clear();
+      for (final r in reactions) {
+        if (r is Map) {
+          final glyph = r['glyph'];
+          final sender = r['senderId']?.toString() ?? '';
+          if (glyph is String && sender.isNotEmpty) {
+            item.reactions.putIfAbsent(glyph, () => []).add(sender);
+          }
+        }
+      }
+    }
   }
 
   void _onMemberJoined(Map<String, dynamic> msg) {
@@ -663,6 +793,8 @@ class RoomController extends ChangeNotifier {
       'senderId': item.senderId,
       if (item.senderCode != null) 'senderCode': item.senderCode,
       'senderName': item.senderName,
+      if (item.avatarId != null) 'avatarId': item.avatarId,
+      'colorIndex': item.colorIndex,
       'timestamp': item.timestamp,
       'iv': '',
       'ciphertext': '',
@@ -1195,6 +1327,8 @@ class RoomController extends ChangeNotifier {
       iv: blob.iv,
       ciphertext: blob.ciphertext,
       mac: blob.mac,
+      avatarId: avatarId,
+      colorIndex: colorIndex,
     )
       ..state = ItemState.ready
       ..text = text
@@ -1208,6 +1342,8 @@ class RoomController extends ChangeNotifier {
       'type': 'message',
       'roomId': roomId,
       'id': id,
+      'avatarId': avatarId,
+      'colorIndex': colorIndex,
       'iv': blob.iv,
       'ciphertext': blob.ciphertext,
       'mac': blob.mac,
@@ -1224,6 +1360,137 @@ class RoomController extends ChangeNotifier {
       });
     }
     _changed();
+  }
+
+  // -------------------------------------------------------- new message types
+
+  /// Re-encrypts an existing message with fresh text and an IV. Returns true
+  /// when the edit was sent (the host replaces the stored envelope).
+  Future<bool> editMessage(ChatItem item, String text) async {
+    final key = _primary;
+    final me = selfId;
+    if (!canSend || key == null || me == null) return false;
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final envelope = jsonEncode({'v': 1, 'text': text});
+    final blob = await crypto.encryptMessage(
+      roomKey: key,
+      roomId: roomId,
+      senderId: me,
+      timestamp: timestamp,
+      plaintext: envelope,
+    );
+    final sent = ws.send({
+      'type': 'edit_message',
+      'roomId': roomId,
+      'messageId': item.id,
+      'iv': blob.iv,
+      'ciphertext': blob.ciphertext,
+      'mac': blob.mac,
+      'timestamp': timestamp,
+    });
+    if (!sent) return false;
+    item
+      ..iv = blob.iv
+      ..ciphertext = blob.ciphertext
+      ..mac = blob.mac
+      ..timestamp = timestamp
+      ..text = text
+      ..edited = true;
+    _save([item]);
+    _changed();
+    return true;
+  }
+
+  /// Toggles a reaction glyph on a message. The glyph travels openly; the
+  /// message stays encrypted. Returns false when not sent.
+  bool toggleReaction(ChatItem item, String glyph) {
+    if (!canSend) return false;
+    final existing = item.reactions[glyph];
+    final removing = existing != null && existing.contains(selfId);
+    return ws.send({
+      'type': 'reaction',
+      'roomId': roomId,
+      'messageId': item.id,
+      'glyph': glyph,
+    });
+  }
+
+  /// Reports that the other side read a message. The host relays this only
+  /// to the sender, so it never reaches a third party.
+  bool sendReadReceipt(ChatItem item) {
+    return ws.send({
+      'type': 'read_receipt',
+      'roomId': roomId,
+      'messageId': item.id,
+    });
+  }
+
+  /// Pins or unpins a message (only the sender or the room owner).
+  bool setPin(ChatItem item, bool pin) {
+    if (!canSend) return false;
+    return ws.send({
+      'type': 'pin',
+      'roomId': roomId,
+      'messageId': item.id,
+      'action': pin ? 'pin' : 'unpin',
+    });
+  }
+
+  /// Forwards an existing message into this room: a fresh id, the same
+  /// encrypted envelope, and the forward flag on. Returns false when not sent.
+  Future<bool> forwardMessage(ChatItem item) async {
+    final key = _primary;
+    final me = selfId;
+    if (!canSend || key == null || me == null) return false;
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final id = _newId();
+    final blob = await crypto.encryptMessage(
+      roomKey: key,
+      roomId: roomId,
+      senderId: me,
+      timestamp: timestamp,
+      plaintext: jsonEncode({'v': 1, 'forwarded': true, 'text': item.text}),
+    );
+    final forwarded = ChatItem(
+      id: id,
+      senderId: me,
+      senderCode: ws.userCode,
+      senderName: '',
+      timestamp: timestamp,
+      iv: blob.iv,
+      ciphertext: blob.ciphertext,
+      mac: blob.mac,
+      avatarId: avatarId,
+      colorIndex: colorIndex,
+      forwarded: true,
+    )
+      ..state = ItemState.ready
+      ..text = item.text
+      ..file = item.file
+      ..replyTo = item.replyTo
+      ..sendStatus = SendStatus.sending;
+    final sent = ws.send({
+      'type': 'forward',
+      'roomId': roomId,
+      'id': id,
+      'avatarId': avatarId,
+      'colorIndex': colorIndex,
+      'iv': blob.iv,
+      'ciphertext': blob.ciphertext,
+      'mac': blob.mac,
+      'timestamp': timestamp,
+    });
+    if (!sent) return false;
+    messages.add(forwarded);
+    _ids.add(id);
+    _sendTimers[id] = Timer(kSendTimeout, () {
+      if (forwarded.sendStatus == SendStatus.sending) {
+        forwarded.sendStatus = SendStatus.failed;
+        _changed();
+      }
+    });
+    _changed();
+    return true;
   }
 
   // ------------------------------------------------------------ history

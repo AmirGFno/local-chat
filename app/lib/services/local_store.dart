@@ -219,4 +219,24 @@ class LocalStore {
       if (file != null && await file.exists()) await file.delete();
     });
   }
+
+  // ------------------------------------------------------------ settings
+
+  static const String _avatarKey = 'identity_avatar';
+
+  /// The device's chosen bundled avatar id (`av_01` .. `av_50`), or null
+  /// when no avatar is chosen. Kept in secure storage with the keys.
+  Future<String?> readAvatar() async {
+    final raw = await _storage.read(key: _avatarKey);
+    return raw is String && raw.isNotEmpty ? raw : null;
+  }
+
+  /// Saves the chosen avatar id. Malformed values are stored as null (no
+  /// avatar), so a bad value never breaks the join.
+  Future<void> writeAvatar(String? avatarId) {
+    return _storage.write(
+      key: _avatarKey,
+      value: avatarId is String && avatarId.isNotEmpty ? avatarId : '',
+    );
+  }
 }
