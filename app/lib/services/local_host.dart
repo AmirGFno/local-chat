@@ -536,19 +536,19 @@ class _Win32 {
   static final DynamicLibrary _lib = DynamicLibrary.open('kernel32.dll');
 
   static final _CreateProcessW _createProcess =
-      _lib.lookupFunction<_CreateProcessW, Uint32>('CreateProcessW');
+      _lib.lookup<dynamic>('CreateProcessW') as _CreateProcessW;
   static final _CreateFileW _createFile =
-      _lib.lookupFunction<_CreateFileW, Uint64>('CreateFileW');
+      _lib.lookup<dynamic>('CreateFileW') as _CreateFileW;
   static final _SetHandleInformation _setHandleInformation =
-      _lib.lookupFunction<_SetHandleInformation, Uint32>('SetHandleInformation');
+      _lib.lookup<dynamic>('SetHandleInformation') as _SetHandleInformation;
   static final _CloseHandle _closeHandle =
-      _lib.lookupFunction<_CloseHandle, Uint32>('CloseHandle');
+      _lib.lookup<dynamic>('CloseHandle') as _CloseHandle;
   static final _WaitForSingleObject _waitForSingleObject =
-      _lib.lookupFunction<_WaitForSingleObject, Uint32>('WaitForSingleObject');
+      _lib.lookup<dynamic>('WaitForSingleObject') as _WaitForSingleObject;
   static final _GetLastError _getLastError =
-      _lib.lookupFunction<_GetLastError, Uint32>('GetLastError');
+      _lib.lookup<dynamic>('GetLastError') as _GetLastError;
   static final _TerminateProcess _terminateProcess =
-      _lib.lookupFunction<_TerminateProcess, Uint32>('TerminateProcess');
+      _lib.lookup<dynamic>('TerminateProcess') as _TerminateProcess;
 
   static int openFile(String path) {
     final u16 = malloc.allocate<Uint16>(path.length + 1);
