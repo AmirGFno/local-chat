@@ -1405,8 +1405,6 @@ class RoomController extends ChangeNotifier {
   /// message stays encrypted. Returns false when not sent.
   bool toggleReaction(ChatItem item, String glyph) {
     if (!canSend) return false;
-    final existing = item.reactions[glyph];
-    final removing = existing != null && existing.contains(selfId);
     return ws.send({
       'type': 'reaction',
       'roomId': roomId,

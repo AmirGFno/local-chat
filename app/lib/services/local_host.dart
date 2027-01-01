@@ -522,7 +522,7 @@ class LocalHost {
 }
 
 /// UTF-16 (wide) code units, as Windows APIs expect.
-Uint16List _toUtf16(String value) => value.codeUnits.toUint16List();
+Uint16List _toUtf16(String value) => Uint16List.fromList(value.codeUnits);
 
 /// Minimal Win32 bindings used to start the Node host without a console
 /// window. Only used on Windows; the call sites are guarded by
@@ -536,19 +536,19 @@ class _Win32 {
   static final DynamicLibrary _lib = DynamicLibrary.open('kernel32.dll');
 
   static final _CreateProcessW _createProcess =
-      _lib.lookupFunction<_CreateProcessW, _CreateProcessW>('CreateProcessW');
+      _lib.lookupFunction<_CreateProcessW>('CreateProcessW');
   static final _CreateFileW _createFile =
-      _lib.lookupFunction<_CreateFileW, _CreateFileW>('CreateFileW');
+      _lib.lookupFunction<_CreateFileW>('CreateFileW');
   static final _SetHandleInformation _setHandleInformation =
-      _lib.lookupFunction<_SetHandleInformation, _SetHandleInformation>('SetHandleInformation');
+      _lib.lookupFunction<_SetHandleInformation>('SetHandleInformation');
   static final _CloseHandle _closeHandle =
-      _lib.lookupFunction<_CloseHandle, _CloseHandle>('CloseHandle');
+      _lib.lookupFunction<_CloseHandle>('CloseHandle');
   static final _WaitForSingleObject _waitForSingleObject =
-      _lib.lookupFunction<_WaitForSingleObject, _WaitForSingleObject>('WaitForSingleObject');
+      _lib.lookupFunction<_WaitForSingleObject>('WaitForSingleObject');
   static final _GetLastError _getLastError =
-      _lib.lookupFunction<_GetLastError, _GetLastError>('GetLastError');
+      _lib.lookupFunction<_GetLastError>('GetLastError');
   static final _TerminateProcess _terminateProcess =
-      _lib.lookupFunction<_TerminateProcess, _TerminateProcess>('TerminateProcess');
+      _lib.lookupFunction<_TerminateProcess>('TerminateProcess');
 
   static int openFile(String path) {
     final u16 = _toUtf16(path);
@@ -640,7 +640,6 @@ class _WindowsHostProcess {
   _WindowsHostProcess._();
 
   /// STARTF_USESTDHANDLES: use the handles from STARTUPINFO.
-  static const int _startfUseStdHandles = 0x100;
   /// CREATE_NO_WINDOW: the child gets no console window.
   static const int _createNoWindow = 0x08000000;
 

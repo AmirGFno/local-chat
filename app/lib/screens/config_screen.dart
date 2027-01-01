@@ -321,10 +321,10 @@ class _AvatarSectionState extends State<_AvatarSection> {
         width: 44,
         height: 44,
         decoration: BoxDecoration(
-          color: selected ? p.surfaceHighlight : p.surface,
+          color: selected ? p.card : p.surface,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: selected ? p.accent : p.surfaceBorder,
+            color: selected ? p.accent : p.border,
             width: selected ? 2 : 1,
           ),
         ),
