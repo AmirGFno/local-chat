@@ -611,7 +611,6 @@ class ChatServer {
             'type': 'read_receipt', 'roomId': room.id, 'messageId': messageId, 'byId': client.id,
           });
         }
-        return {'type': 'read_receipt_handled', 'roomId': room.id, 'messageId': messageId};
       }
 
       case 'pin': {
