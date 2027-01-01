@@ -135,6 +135,116 @@ Widget roomInfoBody({
       const SizedBox(height: 12),
       Text(S.t('securityLabel'), style: label()),
       Text(keyText),
+      const SizedBox(height: 12),
+      Text(S.t('roomPassword'), style: label()),
+      Text(room.hasPassword ? S.t('roomPasswordProtected') : S.t('none')),
+      const SizedBox(height: 12),
+      Text(S.t('roomEncryption'), style: label()),
+      Text(room.encryptionEnabled ? S.t('roomEncryptionOn') : S.t('roomEncryptionOff')),
     ],
   );
+}
+
+/// Asks for a room password. Returns the typed password, or null when the user
+/// cancelled. The dialog validates the length itself, so the host never has to
+/// answer a request it would refuse anyway.
+Future<String?> showPasswordDialog(
+  BuildContext context, {
+  required String title,
+  String? hint,
+  String? initialError,
+  String confirmLabel = 'join',
+  int minLength = 1,
+}) {
+  return showDialog<String>(
+    context: context,
+    builder: (_) => _PasswordDialog(
+      title: title,
+      hint: hint,
+      initialError: initialError,
+      confirmLabel: confirmLabel,
+      minLength: minLength,
+    ),
+  );
+}
+
+class _PasswordDialog extends StatefulWidget {
+  const _PasswordDialog({
+    required this.title,
+    required this.hint,
+    required this.initialError,
+    required this.confirmLabel,
+    required this.minLength,
+  });
+
+  final String title;
+  final String? hint;
+  final String? initialError;
+  final String confirmLabel;
+  final int minLength;
+
+  @override
+  State<_PasswordDialog> createState() => _PasswordDialogState();
+}
+
+class _PasswordDialogState extends State<_PasswordDialog> {
+  late final TextEditingController _controller = TextEditingController();
+  late String? _error = widget.initialError;
+  bool _obscure = true;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = _controller.text;
+    if (value.length < widget.minLength) {
+      setState(() => _error = S.t('roomPasswordTooShort'));
+      return;
+    }
+    Navigator.pop(context, value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            obscureText: _obscure,
+            enableSuggestions: false,
+            autocorrect: false,
+            maxLength: 64,
+            decoration: InputDecoration(
+              labelText: S.t('roomPassword'),
+              suffixIcon: IconButton(
+                tooltip: S.t('details'),
+                icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                onPressed: () => setState(() => _obscure = !_obscure),
+              ),
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+          if (widget.hint != null)
+            Text(widget.hint!, style: const TextStyle(fontSize: 12)),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(_error!, style: const TextStyle(fontSize: 12, color: Colors.redAccent)),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(S.t('cancel'))),
+        FilledButton(onPressed: _submit, child: Text(S.t(widget.confirmLabel))),
+      ],
+    );
+  }
 }

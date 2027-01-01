@@ -632,6 +632,60 @@ void main() {
     await guest.close();
     await owner.close();
   });
+  test('a room password gates joining and is never sent back', () async {
+    final owner = await _join(server.boundPort, 'owner');
+    owner.send({'type': 'create_room', 'name': 'locked', 'password': 'pass1234'});
+    final created = await owner.next('room_created');
+    final room = (created['room'] as Map).cast<String, dynamic>();
+    final roomId = room['id'] as String;
+    expect(room['hasPassword'], isTrue);
+    expect(jsonEncode(room).contains('pass1234'), isFalse);
+
+    final guest = await _join(server.boundPort, 'guest');
+    guest.send({'type': 'join_room', 'roomId': roomId, 'publicKey': guest.publicKey});
+    expect((await guest.next('error'))['code'], 'ROOM_PASSWORD_REQUIRED');
+
+    guest.send({
+      'type': 'join_room', 'roomId': roomId, 'password': 'nope1', 'publicKey': guest.publicKey,
+    });
+    expect((await guest.next('error'))['code'], 'ROOM_PASSWORD_INVALID');
+
+    guest.send({
+      'type': 'join_room', 'roomId': roomId, 'password': 'pass1234', 'publicKey': guest.publicKey,
+    });
+    final joined = await guest.next('room_joined');
+    expect(joined['hasPassword'], isTrue);
+    expect(jsonEncode(joined).contains('pass1234'), isFalse);
+    await owner.close();
+    await guest.close();
+  });
+
+  test('a room without encryption takes plain text only', () async {
+    final owner = await _join(server.boundPort, 'owner2');
+    final (:roomId, :ownerToken) = await _createRoom(owner, 'plain');
+    owner.send({
+      'type': 'set_room_settings', 'roomId': roomId, 'ownerToken': ownerToken, 'encryptionEnabled': false,
+    });
+    expect((await owner.next('room_settings_updated'))['encryptionEnabled'], isFalse);
+
+    // An envelope is refused now that the room has no encryption.
+    owner.send({'type': 'message', 'roomId': roomId, ..._envelope('e1')});
+    expect((await owner.next('error'))['message'], contains('not encrypted'));
+
+    owner.send({
+      'type': 'message',
+      'roomId': roomId,
+      'id': 'p1',
+      'text': 'hi',
+      'timestamp': DateTime.now().millisecondsSinceEpoch,
+    });
+    final echoed = await owner.next('message', (m) => m['id'] == 'p1');
+    expect(echoed['text'], 'hi');
+    expect(echoed['encrypted'], isFalse);
+    expect(echoed.containsKey('ciphertext'), isFalse);
+    await owner.close();
+  });
+
 }
 
 String _fileId() => List<int>.generate(16, (_) => _rnd.nextInt(256))

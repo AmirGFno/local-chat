@@ -60,35 +60,54 @@ class ChatItem {
     this.colorIndex = 0,
     this.forwarded = false,
     this.receivedAt,
+    this.encrypted = true,
   });
 
   factory ChatItem.fromJson(Map<String, dynamic> json) {
-    return ChatItem(
+    // A room with end-to-end encryption turned off carries plain text instead
+    // of an envelope. The flag travels with every message, so older encrypted
+    // messages in the same room still decode.
+    final plain = json['encrypted'] == false && json['text'] is String;
+    final item = ChatItem(
       id: json['id'] as String,
       senderId: json['senderId'] as String,
       senderName: json['senderName'] as String,
       timestamp: json['timestamp'] as int,
-      iv: json['iv'] as String,
-      ciphertext: json['ciphertext'] as String,
-      mac: json['mac'] as String,
+      iv: plain ? '' : json['iv'] as String,
+      ciphertext: plain ? '' : json['ciphertext'] as String,
+      mac: plain ? '' : json['mac'] as String,
       senderCode: json['senderCode'] as String?,
       avatarId: json['avatarId'] as String?,
       colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
       forwarded: json['forwarded'] == true,
       receivedAt: (json['receivedAt'] as num?)?.toInt(),
+      encrypted: !plain,
     )..transferId = json['transferId'] as String?;
+    if (plain) {
+      item
+        ..state = ItemState.ready
+        ..text = json['text'] as String;
+    }
+    return item;
   }
 
-  /// The encrypted record as saved on this device (no plain text).
+  /// The record as saved on this device. Encrypted rooms save the envelope only
+  /// (no plain text); rooms with encryption deliberately turned off save their
+  /// text in the clear, and the UI says so.
   Map<String, dynamic> toJson() => {
         'id': id,
         'senderId': senderId,
         'senderName': senderName,
         'timestamp': timestamp,
         if (receivedAt != null) 'receivedAt': receivedAt,
-        'iv': iv,
-        'ciphertext': ciphertext,
-        'mac': mac,
+        if (encrypted) ...{
+          'iv': iv,
+          'ciphertext': ciphertext,
+          'mac': mac,
+        } else ...{
+          'encrypted': false,
+          'text': text ?? '',
+        },
         if (senderCode != null) 'senderCode': senderCode,
         if (avatarId != null) 'avatarId': avatarId,
         'colorIndex': colorIndex,
@@ -112,6 +131,10 @@ class ChatItem {
   String iv;
   String ciphertext;
   String mac;
+
+  /// False only for messages of a room whose end-to-end encryption is off: they
+  /// travel and are saved as plain text (see [toJson]).
+  final bool encrypted;
   /// The sender's bundled avatar id (null means the identity-colour circle).
   final String? avatarId;
   /// The sender's stable identity colour index (0 when the sender is unknown).

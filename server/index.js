@@ -8,11 +8,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const { randomUUID, randomBytes, timingSafeEqual } = require('crypto');
+const { randomUUID, randomBytes, timingSafeEqual, scryptSync } = require('crypto');
 const http = require('http');
 const { WebSocketServer } = require('ws');
 
-const PROTOCOL_VERSION = 3;
+const PROTOCOL_VERSION = 4;
 // How members see deleted messages. Set per room by its owner, for everyone in it.
 // 'placeholder': a "message deleted" line stays; 'hide': the message is not shown.
 const DELETED_MESSAGE_MODES = ['placeholder', 'hide'];
@@ -23,6 +23,21 @@ const DEFAULT_ROOM_ICON = 'chat';
 const MAX_MESSAGES_PER_ROOM = 100;
 const MAX_NAME_LENGTH = 32;
 const MAX_ROOM_NAME_LENGTH = 50;
+// Room passwords (access control, independent of end-to-end encryption).
+// Never stored or logged in plain: only a salted scrypt hash is kept.
+const MIN_ROOM_PASSWORD = 4;
+const MAX_ROOM_PASSWORD = 64;
+const PASSWORD_SALT_BYTES = 16;
+const PASSWORD_HASH_BYTES = 64;
+// A message in a room without end-to-end encryption is plain text.
+const MAX_PLAINTEXT_LENGTH = 20000;
+
+/// Bytes-ish size of one stored message, for the per-room memory budget.
+function messageSize(message) {
+  if (message.ciphertext) return message.ciphertext.length;
+  if (message.text) return message.text.length;
+  return 0;
+}
 // A file up to 10 MB is sent inside one encrypted envelope:
 // 10 MB -> base64 (x4/3) -> JSON envelope -> base64 again (x4/3) is about 18.7M chars.
 const MAX_CIPHERTEXT_LENGTH = 19000000; // base64 characters
@@ -114,7 +129,10 @@ function saveTombstones(file, ids) {
 }
 
 // Management commands a browser guest may not send (see the guest page).
-const GUEST_BLOCKED_TYPES = new Set(['delete_room', 'set_room_settings', 'rename_room', 'kick_member', 'delete_message']);
+const GUEST_BLOCKED_TYPES = new Set([
+  'delete_room', 'set_room_settings', 'rename_room', 'kick_member', 'delete_message',
+  'set_room_password', 'clear_room_password',
+]);
 
 // The guest page is built from server/web by scripts/build-guest-page.js.
 const GUEST_PAGE_HTML = fs.readFileSync(path.join(__dirname, 'web', 'guest.html'), 'utf8');
@@ -186,8 +204,8 @@ function createChatServer({
     }
   }
 
-  function sendError(ws, message) {
-    send(ws, { type: 'error', message });
+  function sendError(ws, message, code) {
+    send(ws, { type: 'error', message, ...(code ? { code } : {}) });
   }
 
   function broadcastAll(payload) {
@@ -298,6 +316,11 @@ function normalizeAvatarId(value) {
       // without having to open (and decrypt) the room.
       lastActivity: last ? (last.receivedAt ?? last.timestamp ?? 0) : 0,
       messageCount: room.messages.length,
+      // Access control only: the hash and salt never leave the host.
+      hasPassword: Boolean(room.passwordHash),
+      // End-to-end encryption on/off for this room (on unless the owner turned
+      // it off; rooms created before the flag existed are encrypted).
+      encryptionEnabled: room.encryptionEnabled !== false,
     };
   }
 
@@ -311,6 +334,21 @@ function normalizeAvatarId(value) {
       avatarId: member.avatarId ?? null,
       colorIndex: member.colorIndex ?? pickColorIndex(member.clientId),
     };
+  }
+
+  /** Salted scrypt hash of a room password; the plain password is not kept. */
+  function hashRoomPassword(password) {
+    const salt = randomBytes(PASSWORD_SALT_BYTES);
+    const hash = scryptSync(password, salt, PASSWORD_HASH_BYTES);
+    return { salt, hash };
+  }
+
+  /** True when `password` matches the room's stored hash. Constant time. */
+  function roomPasswordMatches(room, password) {
+    if (!room.passwordHash || !room.passwordSalt) return true;
+    if (typeof password !== 'string') return false;
+    const given = scryptSync(password, room.passwordSalt, PASSWORD_HASH_BYTES);
+    return given.length === room.passwordHash.length && timingSafeEqual(given, room.passwordHash);
   }
 
   /** True when `token` is the secret owner token of `room`. */
@@ -446,6 +484,19 @@ function normalizeAvatarId(value) {
             if (deletedRoomIds.has(data.restoreRoomId)) return sendError(ws, 'Room was deleted');
             roomId = data.restoreRoomId;
           }
+          // Optional password: an access check only, independent of encryption.
+          const wantsPassword = typeof data.password === 'string' && data.password.length > 0;
+          if (wantsPassword && data.password.length < MIN_ROOM_PASSWORD) {
+            return sendError(ws, 'The password is too short', 'PASSWORD_TOO_SHORT');
+          }
+          if (wantsPassword && data.password.length > MAX_ROOM_PASSWORD) {
+            return sendError(ws, 'The password is too long', 'PASSWORD_TOO_LONG');
+          }
+          // End-to-end encryption is on by default. Turning it off means the
+          // host can read the messages, which the clients say out loud.
+          if (data.encryptionEnabled !== undefined && typeof data.encryptionEnabled !== 'boolean') {
+            return sendError(ws, 'Invalid encryption setting');
+          }
           // Joining the new room leaves any previous one.
           leaveCurrentRoom(clientId);
           const room = {
@@ -456,10 +507,16 @@ function normalizeAvatarId(value) {
             ownerId: clientId,
             deletedMessageMode: DEFAULT_DELETED_MESSAGE_MODE,
             roomIcon: DEFAULT_ROOM_ICON,
+            encryptionEnabled: data.encryptionEnabled !== false,
             members: new Map(),
             messages: [],
             deletedMessageIds: new Set(),
           };
+          if (wantsPassword) {
+            const { salt, hash } = hashRoomPassword(data.password);
+            room.passwordSalt = salt;
+            room.passwordHash = hash;
+          }
           rooms.set(room.id, room);
           room.members.set(clientId, {
             clientId,
@@ -484,6 +541,18 @@ function normalizeAvatarId(value) {
 
           if (!isBase64OfLength(data.publicKey, X25519_KEY_BYTES)) {
             return sendError(ws, 'Invalid public key');
+          }
+
+          // A password-protected room answers nothing (no members, no history,
+          // no key exchange) until the password is right. Members already in
+          // the room keep their access, so a password change never kicks them.
+          if (room.passwordHash && client.roomId !== room.id) {
+            if (typeof data.password !== 'string' || data.password.length === 0) {
+              return sendError(ws, 'This room needs a password', 'ROOM_PASSWORD_REQUIRED');
+            }
+            if (!roomPasswordMatches(room, data.password)) {
+              return sendError(ws, 'Wrong room password', 'ROOM_PASSWORD_INVALID');
+            }
           }
 
           // Presenting the owner token (e.g. after a reconnect) restores ownership.
@@ -550,7 +619,11 @@ function normalizeAvatarId(value) {
           }
           const hasMode = data.deletedMessageMode !== undefined;
           const hasIcon = data.roomIcon !== undefined;
-          if (!hasMode && !hasIcon) return sendError(ws, 'Nothing to change');
+          const hasEncryption = data.encryptionEnabled !== undefined;
+          if (!hasMode && !hasIcon && !hasEncryption) return sendError(ws, 'Nothing to change');
+          if (hasEncryption && typeof data.encryptionEnabled !== 'boolean') {
+            return sendError(ws, 'Invalid encryption setting');
+          }
           if (hasMode && !DELETED_MESSAGE_MODES.includes(data.deletedMessageMode)) {
             return sendError(ws, 'Invalid deleted message mode');
           }
@@ -559,11 +632,58 @@ function normalizeAvatarId(value) {
           }
           if (hasMode) room.deletedMessageMode = data.deletedMessageMode;
           if (hasIcon) room.roomIcon = data.roomIcon;
+          if (hasEncryption) {
+            // Messages already stored keep their own shape; the flag decides how
+            // new ones travel. Turning it back on does not re-encrypt history.
+            room.encryptionEnabled = data.encryptionEnabled;
+          }
           return broadcastToRoom(room, {
             type: 'room_settings_updated',
             roomId: room.id,
             deletedMessageMode: room.deletedMessageMode,
             roomIcon: room.roomIcon,
+            encryptionEnabled: room.encryptionEnabled !== false,
+          });
+        }
+
+        case 'set_room_password': {
+          // Owner only. Members already in the room stay in; only the next join
+          // needs the new password.
+          const room = rooms.get(data.roomId);
+          if (!room) return sendError(ws, 'Room not found');
+          if (!isOwnerToken(room, data.ownerToken)) {
+            return sendError(ws, 'Only the room owner can do this');
+          }
+          const password = data.password;
+          if (typeof password !== 'string' || password.length < MIN_ROOM_PASSWORD) {
+            return sendError(ws, 'The password is too short', 'PASSWORD_TOO_SHORT');
+          }
+          if (password.length > MAX_ROOM_PASSWORD) {
+            return sendError(ws, 'The password is too long', 'PASSWORD_TOO_LONG');
+          }
+          const { salt, hash } = hashRoomPassword(password);
+          room.passwordSalt = salt;
+          room.passwordHash = hash;
+          return broadcastToRoom(room, {
+            type: 'room_password_changed',
+            roomId: room.id,
+            hasPassword: true,
+          });
+        }
+
+        case 'clear_room_password': {
+          // Owner only. The room becomes open to join again.
+          const room = rooms.get(data.roomId);
+          if (!room) return sendError(ws, 'Room not found');
+          if (!isOwnerToken(room, data.ownerToken)) {
+            return sendError(ws, 'Only the room owner can do this');
+          }
+          room.passwordHash = undefined;
+          room.passwordSalt = undefined;
+          return broadcastToRoom(room, {
+            type: 'room_password_changed',
+            roomId: room.id,
+            hasPassword: false,
           });
         }
 
@@ -614,23 +734,32 @@ function normalizeAvatarId(value) {
           if (client.roomId !== data.roomId) {
             return sendError(ws, 'You are not in this room');
           }
-          // Plaintext is never accepted.
-          if (Object.prototype.hasOwnProperty.call(data, 'text')) {
-            return sendError(ws, 'Plaintext messages are not accepted');
-          }
           if (typeof data.id !== 'string' || data.id.length === 0 || data.id.length > 64) {
             return sendError(ws, 'Invalid message id');
           }
           if (!Number.isSafeInteger(data.timestamp) || data.timestamp <= 0) {
             return sendError(ws, 'Invalid timestamp');
           }
-          if (!isBase64OfLength(data.iv, AES_GCM_IV_BYTES)
-            || !isBase64OfLength(data.mac, AES_GCM_MAC_BYTES)
-            || !isBase64Bounded(data.ciphertext, MAX_CIPHERTEXT_LENGTH)) {
-            return sendError(ws, 'Invalid encrypted message');
-          }
           const room = rooms.get(client.roomId);
           if (!room) return sendError(ws, 'Room not found');
+
+          // The room decides: encrypted rooms take only envelopes, rooms with
+          // end-to-end encryption turned off take plain text.
+          const plain = Object.prototype.hasOwnProperty.call(data, 'text');
+          if (room.encryptionEnabled === false) {
+            if (!plain) return sendError(ws, 'This room is not encrypted: send text');
+            if (typeof data.text !== 'string' || data.text.length === 0
+              || data.text.length > MAX_PLAINTEXT_LENGTH) {
+              return sendError(ws, 'Invalid message text');
+            }
+          } else {
+            if (plain) return sendError(ws, 'Plaintext messages are not accepted');
+            if (!isBase64OfLength(data.iv, AES_GCM_IV_BYTES)
+              || !isBase64OfLength(data.mac, AES_GCM_MAC_BYTES)
+              || !isBase64Bounded(data.ciphertext, MAX_CIPHERTEXT_LENGTH)) {
+              return sendError(ws, 'Invalid encrypted message');
+            }
+          }
 
           const message = {
             id: data.id,
@@ -644,18 +773,19 @@ function normalizeAvatarId(value) {
             // receivedAt is the server clock: clients order and display by it,
             // so devices with different clocks still see one order.
             receivedAt: Date.now(),
-            iv: data.iv,
-            ciphertext: data.ciphertext,
-            mac: data.mac,
+            // One shape per message: either an envelope or plain text.
+            ...(plain
+              ? { text: data.text, encrypted: false }
+              : { iv: data.iv, ciphertext: data.ciphertext, mac: data.mac, encrypted: true }),
           };
           room.messages.push(message);
           if (room.messages.length > MAX_MESSAGES_PER_ROOM) {
             room.messages.splice(0, room.messages.length - MAX_MESSAGES_PER_ROOM);
           }
           // Keep the room under its memory budget: drop the oldest first, never the new one.
-          let total = room.messages.reduce((n, m) => n + m.ciphertext.length, 0);
+          let total = room.messages.reduce((n, m) => n + messageSize(m), 0);
           while (room.messages.length > 1 && total > roomCipherBudget) {
-            total -= room.messages.shift().ciphertext.length;
+            total -= messageSize(room.messages.shift());
           }
           return broadcastToRoom(room, { type: 'message', ...message });
         }
@@ -741,9 +871,9 @@ function normalizeAvatarId(value) {
           if (room.messages.length > MAX_MESSAGES_PER_ROOM) {
             room.messages.splice(0, room.messages.length - MAX_MESSAGES_PER_ROOM);
           }
-          let total = room.messages.reduce((n, m) => n + m.ciphertext.length, 0);
+          let total = room.messages.reduce((n, m) => n + messageSize(m), 0);
           while (room.messages.length > 1 && total > roomCipherBudget) {
-            total -= room.messages.shift().ciphertext.length;
+            total -= messageSize(room.messages.shift());
           }
           return broadcastToRoom(room, { type: 'message', ...message });
         }
@@ -893,15 +1023,27 @@ function normalizeAvatarId(value) {
           if (room.messages[index].senderId !== clientId && !isOwnerToken(room, data.ownerToken)) {
             return sendError(ws, 'Only the sender or the room owner can edit this message');
           }
-          if (!isBase64OfLength(data.iv, AES_GCM_IV_BYTES)
-            || !isBase64OfLength(data.mac, AES_GCM_MAC_BYTES)
-            || !isBase64Bounded(data.ciphertext, MAX_CIPHERTEXT_LENGTH)) {
-            return sendError(ws, 'Invalid encrypted message');
-          }
           if (!Number.isSafeInteger(data.timestamp) || data.timestamp <= 0) {
             return sendError(ws, 'Invalid timestamp');
           }
-          const edited = { ...room.messages[index], iv: data.iv, ciphertext: data.ciphertext, mac: data.mac, timestamp: data.timestamp };
+          // Same rule as a new message: the room's own shape decides.
+          let edited;
+          if (room.encryptionEnabled === false) {
+            if (typeof data.text !== 'string' || data.text.length === 0
+              || data.text.length > MAX_PLAINTEXT_LENGTH) {
+              return sendError(ws, 'Invalid message text');
+            }
+            edited = { ...room.messages[index], iv: undefined, ciphertext: undefined, mac: undefined,
+              text: data.text, encrypted: false, timestamp: data.timestamp };
+          } else {
+            if (!isBase64OfLength(data.iv, AES_GCM_IV_BYTES)
+              || !isBase64OfLength(data.mac, AES_GCM_MAC_BYTES)
+              || !isBase64Bounded(data.ciphertext, MAX_CIPHERTEXT_LENGTH)) {
+              return sendError(ws, 'Invalid encrypted message');
+            }
+            edited = { ...room.messages[index], iv: data.iv, ciphertext: data.ciphertext, mac: data.mac,
+              text: undefined, encrypted: true, timestamp: data.timestamp };
+          }
           room.messages[index] = edited;
           return broadcastToRoom(room, { type: 'message_edited', roomId: room.id, messageId: data.messageId, message: edited });
         }
@@ -1030,9 +1172,9 @@ function normalizeAvatarId(value) {
           if (room.messages.length > MAX_MESSAGES_PER_ROOM) {
             room.messages.splice(0, room.messages.length - MAX_MESSAGES_PER_ROOM);
           }
-          let total = room.messages.reduce((n, m) => n + m.ciphertext.length, 0);
+          let total = room.messages.reduce((n, m) => n + messageSize(m), 0);
           while (room.messages.length > 1 && total > roomCipherBudget) {
-            total -= room.messages.shift().ciphertext.length;
+            total -= messageSize(room.messages.shift());
           }
           return broadcastToRoom(room, { type: 'message', ...message });
         }
@@ -1064,6 +1206,8 @@ function normalizeAvatarId(value) {
       history: room.messages,
       deletedMessageIds: [...room.deletedMessageIds],
       deletedMessageMode: room.deletedMessageMode,
+      hasPassword: Boolean(room.passwordHash),
+      encryptionEnabled: room.encryptionEnabled !== false,
       roomIcon: room.roomIcon,
       pinned: room.pinned ? [...room.pinned] : [],
       reactions: room.reactions
