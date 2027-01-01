@@ -1,0 +1,313 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  NODE_VERSION: '22.22.3'
+
+jobs:
+  server-test:
+    name: Server tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run protocol tests
+        run: npm test
+
+  dart-test:
+    name: Dart server tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        working-directory: app
+        shell: bash
+        run: |
+          # Keep going after a failing analyze, so the summary and annotations still run.
+          set +e
+          # Full analyzer output goes to analyze.log (kept as an artifact) and to the log.
+          flutter analyze --no-fatal-infos 2>&1 | tee analyze.log
+          code=${PIPESTATUS[0]}
+          # Same output in the job summary, so it can be read on the run page.
+          { echo '## flutter analyze'; echo '```'; cat analyze.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # One GitHub annotation per analyzer finding (readable via the checks API).
+          python3 - analyze.log <<'PY'
+          import re, sys
+          for line in open(sys.argv[1], encoding='utf-8', errors='replace'):
+              m = re.match(r'\s*(error|warning|info) •(.*?)• (\S+?):(\d+):(\d+) •\s*(\S*)', line)
+              if not m:
+                  continue
+              level, msg, path, ln, col, rule = m.groups()
+              kind = {'error': 'error', 'warning': 'warning'}.get(level, 'notice')
+              msg = (msg.strip() + ' [' + rule + ']').replace('%', '%25').replace('\r', '').replace('\n', ' ')
+              print(f"::{kind} file=app/{path},line={ln},col={col}::{msg}")
+          PY
+          exit "$code"
+
+      - name: Upload analyzer log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dart-analyze-log
+          path: app/analyze.log
+          if-no-files-found: warn
+
+      - name: Run app tests (WebSocket protocol, guest page, LAN address, glass theme)
+        run: flutter test
+
+  android:
+    name: Android APK
+    needs: [server-test, dart-test]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Decode release keystore
+        shell: bash
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # Fail here, not at signing time, so the reason is clear.
+          missing=()
+          [ -n "$KS_B64" ] || missing+=(ANDROID_KEYSTORE_BASE64)
+          [ -n "$KS_PASS" ] || missing+=(ANDROID_KEYSTORE_PASSWORD)
+          [ -n "$KS_ALIAS" ] || missing+=(ANDROID_KEY_ALIAS)
+          [ -n "$KEY_PASS" ] || missing+=(ANDROID_KEY_PASSWORD)
+          if [ ${#missing[@]} -gt 0 ]; then
+            # Temporary fallback (chosen by the maintainer): debug key, so the
+            # build runs. Updates over older APKs need a reinstall until the
+            # release secrets are added (see README, Android signing).
+            echo "::warning title=Release signing secrets missing::Falling back to the debug key. Add ${missing[*]} to get a stable release key."
+            echo "ANDROID_SIGNING_MODE=debug" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "ANDROID_SIGNING_MODE=release" >> "$GITHUB_ENV"
+          ks="$RUNNER_TEMP/release-keystore.p12"
+          printf '%s' "$KS_B64" | base64 -d > "$ks"
+          # GitHub masks secret values in logs; these are read by the Gradle script.
+          {
+            echo "ANDROID_KEYSTORE_PATH=$ks"
+            echo "ANDROID_KEYSTORE_PASSWORD=$KS_PASS"
+            echo "ANDROID_KEY_ALIAS=$KS_ALIAS"
+            echo "ANDROID_KEY_PASSWORD=$KEY_PASS"
+          } >> "$GITHUB_ENV"
+          echo "Release keystore written."
+
+      - name: Generate Android platform files
+        env:
+          RELEASE_SIGNING_REQUIRED: ${{ env.ANDROID_SIGNING_MODE == 'release' && '1' || '0' }}
+        run: bash scripts/generate_platforms.sh android
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        shell: bash
+        run: |
+          set +e
+          # Infos (deprecation hints) do not fail the build; errors and warnings do.
+          flutter analyze --no-fatal-infos > analyze.log 2>&1
+          code=$?
+          cat analyze.log
+
+          cat > /tmp/annotate.py <<'PY'
+          import re, sys
+          # Turns analyzer / compiler output into GitHub annotations on the job.
+          for line in open(sys.argv[1], encoding='utf-8', errors='replace'):
+              m = re.match(r'\s*(error|warning|info) •(.*?)• (\S+?):(\d+):(\d+) •', line)
+              if m:
+                  level, msg, path, ln, col = m.groups()
+                  kind = {'error': 'error', 'warning': 'warning'}.get(level, 'notice')
+                  print(f"::{kind} file=app/{path},line={ln},col={col}::{msg.strip()}")
+              m = re.match(r'(lib/\S+\.dart):(\d+):(\d+): Error: (.*)', line)
+              if m:
+                  path, ln, col, msg = m.groups()
+                  print(f"::error file=app/{path},line={ln},col={col}::{msg.strip()}")
+          PY
+          python3 /tmp/annotate.py analyze.log
+          exit $code
+
+      - name: Build release APK
+        shell: bash
+        run: |
+          set +e
+          # versionCode = run number: it grows on every run, so each APK
+          # can be installed over the previous one (same applicationId, same key).
+          flutter build apk --release --build-number=${{ github.run_number }} > build.log 2>&1
+          code=$?
+          cat build.log
+
+          # Gradle failures are long. Put the "What went wrong" block and the
+          # Kotlin/Java compiler errors on the job as annotations.
+          python3 - build.log <<'PY'
+          import sys
+          lines = open(sys.argv[1], encoding='utf-8', errors='replace').read().splitlines()
+          out = []
+          for i, line in enumerate(lines):
+              if 'What went wrong' in line or line.startswith('e: ') or 'FAILURE:' in line:
+                  out.append('\n'.join(lines[i:i + 12]))
+          if out:
+              msg = '\n---\n'.join(out)[:3500].replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+              print(f'::error title=Android build failed::{msg}')
+          PY
+          exit $code
+
+      - name: Verify APK signature and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          aapt2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
+          {
+            echo '## Android APK'
+            echo '```'
+            "$aapt2" dump badging "$apk" | grep -E "^package:" || true
+            echo '```'
+            echo '```'
+            "$apksigner" verify --print-certs "$apk" | grep -E "Signer #1|Verified" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Must be the release key from the secrets, not the debug key.
+          if "$apksigner" verify --print-certs "$apk" | grep -q "CN=Android Debug"; then
+            if [ "${ANDROID_SIGNING_MODE:-}" = "release" ]; then
+              echo "::error::APK is signed with the debug key, not the release key"; exit 1
+            fi
+            echo "::warning::APK is debug-signed (release secrets not configured)"
+          fi
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
+
+
+  windows:
+    name: Windows release
+    needs: [server-test, dart-test]
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate Windows platform files
+        shell: bash
+        run: bash scripts/generate_platforms.sh windows
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build release (Windows)
+        shell: bash
+        run: |
+          set +e
+          flutter build windows --release > build.log 2>&1
+          code=$?
+          cat build.log
+
+          cat > /tmp/annotate.py <<'PY'
+          import re, sys
+          # Turns analyzer / compiler output into GitHub annotations on the job.
+          for line in open(sys.argv[1], encoding='utf-8', errors='replace'):
+              m = re.match(r'\s*(error|warning|info) •(.*?)• (\S+?):(\d+):(\d+) •', line)
+              if m:
+                  level, msg, path, ln, col = m.groups()
+                  kind = {'error': 'error', 'warning': 'warning'}.get(level, 'notice')
+                  print(f"::{kind} file=app/{path},line={ln},col={col}::{msg.strip()}")
+              m = re.match(r'(lib/\S+\.dart):(\d+):(\d+): Error: (.*)', line)
+              if m:
+                  path, ln, col, msg = m.groups()
+                  print(f"::error file=app/{path},line={ln},col={col}::{msg.strip()}")
+          PY
+          python3 /tmp/annotate.py build.log
+          exit $code
+
+      - name: Bundle chat server
+        shell: bash
+        run: |
+          set -euo pipefail
+          RELEASE=build/windows/x64/runner/Release
+
+          # Production dependencies only (no test code, no dev tooling).
+          (cd ../server && npm ci --omit=dev)
+          # Drop docs, sourcemaps and test folders from the dependencies.
+          # LICENSE/NOTICE files are kept: MIT-style licenses require their notices to ship.
+          find ../server/node_modules -type f \( -iname '*.md' -o -iname '*.map' -o -iname '*.markdown' \) ! -iname 'LICENSE*' ! -iname 'NOTICE*' ! -iname 'COPYING*' -delete
+          find ../server/node_modules -type d \( -name test -o -name tests -o -name .github \) -prune -exec rm -rf {} +
+          rm -rf "$RELEASE/server"
+          mkdir -p "$RELEASE/server"
+          cp ../server/index.js ../server/package.json "$RELEASE/server/"
+          cp -R ../server/node_modules "$RELEASE/server/"
+
+      - name: Bundle portable Node.js runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = $env:NODE_VERSION
+          $zip = Join-Path $env:RUNNER_TEMP 'node.zip'
+          $tmp = Join-Path $env:RUNNER_TEMP 'node-extract'
+          Invoke-WebRequest -Uri "https://nodejs.org/dist/v$v/node-v$v-win-x64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $tmp -Force
+          $dest = Join-Path (Get-Location) 'build/windows/x64/runner/Release/server'
+          Copy-Item -Path (Join-Path $tmp "node-v$v-win-x64/node.exe") -Destination $dest -Force
+          # Smoke test: the bundled runtime must start without a system Node.js.
+          & (Join-Path $dest 'node.exe') --version
+
+      - name: Upload Windows release
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: app/build/windows/x64/runner/Release
