@@ -709,11 +709,12 @@ class _ChatScreenState extends State<ChatScreen> {
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      builder: (ctx) => Wrap(
+      builder: (ctx) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        spacing: 12,
-        runSpacing: 12,
-        children: [
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
           for (final g in glyphs)
             GestureDetector(
               onTap: () => Navigator.pop(ctx, g),
@@ -730,6 +731,7 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
         ],
+        ),
       ),
     );
     if (!mounted || choice == null) return;
@@ -1572,7 +1574,7 @@ class _Bubble extends StatelessWidget {
                   message: S.t('encrypted'),
                   child: Icon(Icons.lock_outline, size: 12, color: p.textMuted),
                 ),
-                if (item.edited) ...const [SizedBox(width: 4), Icon(Icons.edit_note, size: 11, color: p.textMuted)],
+                if (item.edited) ...[const SizedBox(width: 4), Icon(Icons.edit_note, size: 11, color: p.textMuted)],
               ],
               ),
               if (reply != null) ...[
