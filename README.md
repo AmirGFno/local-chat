@@ -166,6 +166,24 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 - **تم تمیز:** پس‌زمینهٔ روشن، آبی حرفه‌ای، کارت‌ها و سایه‌های ملایم.
 - **زبان:** فارسی (RTL) و انگلیسی (LTR). انتخاب زبان با فرمت ساعت و جهت متن اعمال می‌شود.
 
+## ۷٫۱ اعلان‌ها، نشان‌های خوانده‌نشده و جستجو
+
+- **نشان خوانده‌نشده:** برای هر روم تعداد پیام‌های تازه نشان داده می‌شود (تا `99+`)، با یک نقطهٔ رنگی اگر پیامی شما را منشن کرده باشد. «محل خواندن» هر روم در حافظهٔ امن ذخیره می‌شود و با باز کردن روم (یا رسیدن به آخرین پیام) پاک می‌شود.
+- **اعلان:** در اندروید اعلان سیستمی (کانال `local_chat/notify`، لمس اعلان همان روم را باز می‌کند) و در ویندوز بنر داخل برنامه. متن اعلان به‌طور پیش‌فرض فقط «پیام جدید» یا «{نام} شما را منشن کرد» است؛ نمایش متن رمزگشایی‌شده در تنظیمات و به‌صورت پیش‌فرض خاموش است. رومی که همان لحظه باز است و برنامه در پیش‌زمینه، اعلان نمی‌دهد.
+- **منشن:** `@نام` فقط برای اعضای همان روم برجسته می‌شود (مرز کلمه رعایت می‌شود، نام‌های فارسی هم پشتیبانی می‌شوند).
+- **جستجو:** جستجوی سراسری روی نام روم‌ها، افراد و متن پیام‌ها، و جستجوی داخل یک روم از منوی روم یا با `Ctrl+F`. پیام‌ها فقط در حافظه و برای همان جستجو رمزگشایی می‌شوند؛ چیزی نوشته نمی‌شود.
+- **تیک تحویل/خوانده‌شدن:** پیام‌های خودتان با یک تیک (رسیده) و دو تیک (خوانده‌شده) نشان داده می‌شوند و قابل خاموش کردن هستند.
+- **صف آفلاین:** پیامی که هنگام قطع‌بودن هاست نوشته شود، رمزنگاری‌شده در حافظه می‌ماند و با اتصال بعدی ارسال می‌شود (روی دیسک نوشته نمی‌شود).
+
+## ۷٫۲ لینک روم، پشتیبان و مدیریت دستگاه
+
+- **لینک روم:** «کپی لینک روم» یک لینک `localchat://room?host=…&id=…&name=…` می‌سازد؛ باز کردن آن در اندروید همان روم را باز می‌کند.
+- **پشتیبان رمزنگاری‌شده:** از تنظیمات می‌توانید از همهٔ روم‌ها، کلیدها و تاریخچه یک فایل `.lcbackup` بسازید. فایل با گذرواژه شما (PBKDF2-HMAC-SHA256 با ۲۱۰٬۰۰۰ دور و AES-256-GCM) قفل می‌شود؛ داخل فایل هم فقط پاکت‌های رمزشده هستند. بازگردانی، پیام‌های تکراری را نادیده می‌گیرد.
+- **مدیریت دستگاه:** بخش «داده‌های این دستگاه» تعداد کلیدها و پیام‌های هر روم را نشان می‌دهد و می‌توانید نسخهٔ همان دستگاه را حذف کنید. شناسه‌های فنی (کد کاربری، اثر انگشت کلید) فقط در «حالت پیشرفته» دیده می‌شوند.
+- **نمایشگر تصویر در برنامه:** تصاویر داخل برنامه با بزرگ‌نمایی و ورق‌زدن بین تصاویر همان روم باز می‌شوند.
+- **کشیدن و رها کردن (ویندوز):** فایل‌هایی که روی پنجره رها کنید به همان روم فرستاده می‌شوند.
+- **همگام‌سازی ساعت:** اختلاف ساعت با هاست از `serverTime` پیام خوش‌آمد گرفته و ذخیره می‌شود؛ نمایش و ترتیب پیام‌ها بر اساس زمان هاست (`receivedAt`) است.
+
 ## ۸. رمزنگاری سرتاسری (E2EE)
 
 | بخش | روش |
@@ -250,5 +268,7 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 - **First run**: enter host, name, theme and language. They are saved after a successful connection. Later launches connect automatically; errors offer retry and edit.
 - **Themes**: "hacker" (neon green, monospace, animated grid) and "clean" (light, blue). **Languages**: Persian (RTL) and English (LTR).
 - **Crypto**: X25519 keys per device (private key in secure storage). The room key is a random AES-256-GCM key created by the first member and wrapped for each new member with X25519 + HKDF-SHA256 + AES-GCM. Messages are AES-256-GCM with AAD = roomId, senderId, timestamp.
-- **Limits**: public keys are relayed by the server without out-of-band verification (no safety codes yet), and usernames and timestamps are visible to the server.
+- **Unread, notifications, search**: per-room unread badges (mention dot included) from a read position in secure storage; Android system notifications plus an in-app Windows banner (body text off by default); `@mentions` for room members; global search over rooms, people and message text, and search inside a room (`Ctrl+F`), all decrypted in memory only.
+- **Links and data**: room links (`localchat://room?host=…&id=…&name=…`), a passphrase-sealed backup (`.lcbackup`, PBKDF2 + AES-256-GCM) of rooms, keys and history, a device-data section that lists and removes a room's local copy, an in-app image viewer, Windows drag & drop, an in-memory offline outbox, delivery/read ticks, and host clock synchronisation for display and ordering.
+- **Limits**: public keys are relayed by the server without out-of-band verification (no safety codes yet), and usernames and timestamps are visible to the server. Video and audio files still open in the system app, and the offline outbox does not survive killing the app (nothing plaintext is written, so it is not persisted).
 - **CI**: server tests, Android APK, and the Windows bundle with a smoke test of the bundled Node.js.
