@@ -6,7 +6,6 @@ import '../models/game_lobby.dart';
 import '../services/game_lobby_controller.dart';
 import '../theme/palette.dart';
 import '../widgets/app_background.dart';
-import '../widgets/glass.dart';
 
 /// The sheet behind the gamepad icon in the chat header: the bundled games as a
 /// responsive grid, and the lobbies that are active in this room.
