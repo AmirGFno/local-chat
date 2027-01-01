@@ -14,11 +14,13 @@ import '../app/app_controller.dart';
 import '../i18n/strings.dart';
 import '../models/room_icons.dart';
 import '../models/chat_item.dart';
+import '../services/game_lobby_controller.dart';
 import '../services/room_controller.dart';
 import '../services/search_service.dart';
 import '../theme/identity.dart';
 import '../theme/palette.dart';
 import 'chat_room_menus.dart';
+import 'games_sheet.dart';
 import '../widgets/chat_backgrounds.dart';
 import '../widgets/glass.dart';
 import '../widgets/linked_text.dart';
@@ -58,6 +60,7 @@ const int _previewChars = 20000;
 
 class _ChatScreenState extends State<ChatScreen> {
   late final RoomController _room;
+  late final GameLobbyController _lobbies;
   late final StreamSubscription<RoomEvent> _eventSub;
   final TextEditingController _input = TextEditingController();
   final FocusNode _inputFocus = FocusNode();
@@ -82,6 +85,7 @@ class _ChatScreenState extends State<ChatScreen> {
       avatarId: app.avatarId,
       password: widget.password,
     );
+    _lobbies = GameLobbyController(ws: app.ws, roomId: widget.roomId);
     _room.onRead = (at) => app.markRoomRead(widget.roomId, at);
     _room.onMessageFromOther = _onForeignMessage;
     _room.addListener(_onRoomChanged);
@@ -135,6 +139,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // Leaving the screen leaves the room and drops the room key from memory.
     _room.leave();
     _room.dispose();
+    _lobbies.dispose();
     _inputFocus.removeListener(_onInputFocus);
     _inputFocus.dispose();
     _input.dispose();
@@ -408,6 +413,61 @@ class _ChatScreenState extends State<ChatScreen> {
       default:
         break;
     }
+  }
+
+  /// The pinned messages of this room, newest first. Tapping one jumps to it.
+  void _showPinned() {
+    final p = AppScope.read(context).palette;
+    final pinned = _room.messages.where((m) => _room.pinned.contains(m.id)).toList().reversed.toList();
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: pinned.isEmpty
+            ? Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  S.t('pinnedEmpty'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: p.textMuted),
+                ),
+              )
+            : ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final item in pinned)
+                    ListTile(
+                      leading: Icon(Icons.push_pin_outlined, color: p.accent),
+                      title: Text(
+                        item.text ?? S.t('cannotDecrypt'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        item.senderName.isEmpty ? S.t('lobbyYou') : item.senderName,
+                        style: TextStyle(color: p.textMuted, fontSize: 11.5),
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _jumpTo(item.id);
+                      },
+                    ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  /// Games and lobbies of this room (no game ships yet, so this is the empty
+  /// state plus the active lobbies).
+  void _showGames() {
+    if (!_room.joined) return;
+    _lobbies.requestList();
+    showGamesSheet(
+      context,
+      controller: _lobbies,
+      roomName: _room.name.isEmpty ? widget.roomName : _room.name,
+    );
   }
 
   /// Owner only: set, change or remove the room password.
@@ -1513,6 +1573,16 @@ class _ChatScreenState extends State<ChatScreen> {
         actions: [
           if (_room.keyState == KeyState.failed && _room.joined)
             TextButton(onPressed: _room.retryKeyExchange, child: Text(S.t('retry'))),
+          IconButton(
+            tooltip: S.t('pinnedTitle'),
+            icon: Icon(Icons.push_pin_outlined, color: p.text),
+            onPressed: _showPinned,
+          ),
+          IconButton(
+            tooltip: S.t('gamesButton'),
+            icon: Icon(Icons.sports_esports_outlined, color: p.text),
+            onPressed: _showGames,
+          ),
           PopupMenuButton<RoomMenuAction>(
             tooltip: S.t('menuMore'),
             icon: Icon(Icons.more_vert, color: p.text),

@@ -187,6 +187,12 @@ const String kGuestPageHtml = r'''<!doctype html>
   #room-view { flex: 1; min-height: 0; display: flex; }
   .chat-card { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 12px 12px; }
   .room-sub { font-size: 12.5px; color: var(--muted); }
+  .games { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; }
+  .games-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; }
+  .games-empty { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+  .game-lobbies { list-style: none; margin: 6px 0 0; padding: 0; }
+  .game-lobbies li { font-size: 11.5px; color: var(--text); padding: 3px 0; border-top: 1px dashed var(--border); }
+  .game-lobbies li:first-child { border-top: 0; }
   .key-state { font-size: 12.5px; color: var(--muted); min-height: 1.2em; margin: 4px 2px 0; }
   .typing {
     display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted);
@@ -290,6 +296,16 @@ const String kGuestPageHtml = r'''<!doctype html>
           <button id="leave" class="btn ghost small" type="button"></button>
         </div>
         <div id="key-state" class="key-state"></div>
+        <!-- Games: the guest page ships no games yet, so this is the empty state
+             plus the lobbies of this room, kept in step by the host. -->
+        <div id="games" class="games">
+          <div class="games-head">
+            <span class="games-title">🎮</span>
+            <span id="games-title-text" class="games-title-text"></span>
+          </div>
+          <div id="games-empty" class="games-empty"></div>
+          <ul id="game-lobbies" class="game-lobbies"></ul>
+        </div>
         <div id="typing" class="typing" hidden></div>
         <ul id="messages"></ul>
         <form id="send-form">
@@ -341,7 +357,11 @@ const String kGuestPageHtml = r'''<!doctype html>
         nameNeeded: 'نام را وارد کنید', roomNeeded: 'نام اتاق را وارد کنید', noKey: 'کلید اتاق هنوز نرسیده است',
         typing: '{name} در حال نوشتن…', typingSomeone: 'کسی در حال نوشتن…',
         passwordNeeded: 'این اتاق رمز دارد. رمز را وارد کنید:', wrongPassword: 'رمز اتاق اشتباه است',
-        locked: 'این اتاق رمز دارد', notEncrypted: 'بدون رمزنگاری سرتاسری', noPassword: 'رمز اتاق را وارد کنید'
+        locked: 'این اتاق رمز دارد', notEncrypted: 'بدون رمزنگاری سرتاسری', noPassword: 'رمز اتاق را وارد کنید',
+        gamesTitle: 'بازی‌ها', gamesEmpty: 'هنوز بازی‌ای در این نسخه نیست',
+        lobbiesEmpty: 'لابی فعالی نیست',
+        lobbyWaiting: 'در انتظار بازیکن', lobbyFull: 'پر', lobbyPlaying: 'در حال بازی',
+        lobbyFinished: 'تمام‌شده', lobbyCancelled: 'لغو‌شده'
       }
     : {
         title: 'Local chat — guest', name: 'Your name', enter: 'Enter', rooms: 'Rooms', refresh: 'Refresh',
@@ -353,7 +373,11 @@ const String kGuestPageHtml = r'''<!doctype html>
         nameNeeded: 'Enter your name', roomNeeded: 'Enter a room name', noKey: 'The room key has not arrived yet',
         typing: '{name} is typing…', typingSomeone: 'Someone is typing…',
         passwordNeeded: 'This room has a password. Enter it:', wrongPassword: 'Wrong room password',
-        locked: 'Password protected', notEncrypted: 'No end-to-end encryption', noPassword: 'Enter the room password'
+        locked: 'Password protected', notEncrypted: 'No end-to-end encryption', noPassword: 'Enter the room password',
+        gamesTitle: 'Games', gamesEmpty: 'No games in this build yet',
+        lobbiesEmpty: 'No active lobbies',
+        lobbyWaiting: 'Waiting for players', lobbyFull: 'Full', lobbyPlaying: 'Playing',
+        lobbyFinished: 'Finished', lobbyCancelled: 'Cancelled'
       };
 
   // ---------------------------------------------------------------- state
@@ -376,6 +400,7 @@ const String kGuestPageHtml = r'''<!doctype html>
   var roomHasPassword = false;
   // Kept for this page only, so a reconnect does not ask again. Never stored.
   var roomPassword = '';
+  var lobbies = [];         // active game lobbies of this room (from the host)
   var wantRooms = false;
 
   // ---------------------------------------------------------------- base64 / bytes
@@ -492,6 +517,36 @@ const String kGuestPageHtml = r'''<!doctype html>
     if (now - typingSentAt < 3000) return;
     typingSentAt = now;
     send({ type: 'typing', roomId: roomId });
+  }
+
+  function lobbyStatusLabel(status) {
+    if (status === 'full') return T.lobbyFull;
+    if (status === 'playing') return T.lobbyPlaying;
+    if (status === 'finished') return T.lobbyFinished;
+    if (status === 'cancelled') return T.lobbyCancelled;
+    return T.lobbyWaiting;
+  }
+
+  /// The games block of the room view: no playable game ships yet, so it shows
+  /// the empty state and the lobbies the host reports.
+  function renderGames() {
+    var title = $('games-title-text');
+    var empty = $('games-empty');
+    var list = $('game-lobbies');
+    if (!title || !empty || !list) return;
+    title.textContent = T.gamesTitle;
+    empty.textContent = lobbies.length ? T.lobbiesEmpty : T.gamesEmpty;
+    list.textContent = '';
+    lobbies.forEach(function (lobby) {
+      var names = (lobby.players || []).map(function (p) { return p.name || '…'; }).join(', ');
+      var extra = [];
+      if ((lobby.queue || []).length) extra.push((lobby.queue || []).length + '⏳');
+      if ((lobby.spectators || []).length) extra.push((lobby.spectators || []).length + '👁');
+      var line = (lobby.gameId || '') + ' · ' + lobbyStatusLabel(lobby.status) + ' · ' +
+        (lobby.players || []).length + '/' + lobby.maxPlayers + (names ? ' · ' + names : '') +
+        (extra.length ? ' · ' + extra.join(' ') : '');
+      list.appendChild(el('li', '', line));
+    });
   }
 
   function renderRoom() {
@@ -616,6 +671,27 @@ const String kGuestPageHtml = r'''<!doctype html>
         }
         status(String(msg.message || 'error'), true);
         return;
+      case 'game_lobbies':
+        if (msg.roomId === roomId) {
+          lobbies = msg.lobbies || [];
+          renderGames();
+        }
+        return;
+      case 'game_lobby_state':
+      case 'game_lobby_created':
+        if (msg.lobby && msg.lobby.roomId === roomId) {
+          var idx = -1;
+          for (var i = 0; i < lobbies.length; i++) if (lobbies[i].lobbyId === msg.lobby.lobbyId) idx = i;
+          if (idx >= 0) lobbies[idx] = msg.lobby; else lobbies.push(msg.lobby);
+          renderGames();
+        }
+        return;
+      case 'game_lobby_closed':
+        if (msg.roomId === roomId) {
+          lobbies = lobbies.filter(function (l) { return l.lobbyId !== msg.lobbyId; });
+          renderGames();
+        }
+        return;
       case 'room_password_changed':
         if (msg.roomId === roomId) {
           roomHasPassword = msg.hasPassword === true;
@@ -691,6 +767,8 @@ const String kGuestPageHtml = r'''<!doctype html>
     var payload = { type: 'join_room', roomId: id, publicKey: pubB64 };
     if (secret) payload.password = secret;
     send(payload);
+    lobbies = [];
+    renderGames();
   }
 
   function leftRoom(reason) {
@@ -725,6 +803,8 @@ const String kGuestPageHtml = r'''<!doctype html>
     items = [];
     seen = new Set();
     (msg.history || []).forEach(function (h) { addItem(h, false); });
+    // The games block mirrors the host's lobbies of this room.
+    send({ type: 'game_lobby_list', roomId: roomId });
     if (!roomEncrypted) {
       // Plaintext room: no key at all, nothing to wait for.
       setKeyState(T.notEncrypted);

@@ -229,6 +229,18 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 - در روم بدون رمزنگاری فقط متن ساده فرستاده می‌شود (فایل/پاسخ/فوروارد نیاز به پاکت دارند و غیرفعالند) و در بالای چت یک نوار قرمز «بدون رمزنگاری سرتاسری» دیده می‌شود. تاریخچهٔ آن روم روی دستگاه هم بدون رمز ذخیره می‌شود — این تنها استثنای قانون «هیچ متن ساده‌ای روی دیسک» است و در UI هم صریح گفته می‌شود.
 - سرور با هر روم مطابق تنظیم خودش رفتار می‌کند: روم رمزنگاری‌شده پیام متنی را رد می‌کند و روم بدون رمزنگاری پاکت را.
 
+## ۸٫۳ منوی بازی‌ها و زیرساخت لابی (بدون بازی واقعی)
+
+هنوز هیچ بازی‌ای در این نسخه نیست؛ آنچه هست، جای خالیِ آماده و پروتکل کامل لابی است.
+
+- **آیکن دستهٔ بازی (🎮)** در هدر چت، کنار آیکن پین: شیت بازی‌ها را باز می‌کند.
+- **گرید بازی‌ها**: روی موبایل شیت پایین با ۲ ستون (لوگو + نام)، روی دسکتاپ تا ۸ ستون که با باریک شدن پنجره خودکار کم می‌شود (ترتیب سطری، سلول‌های شیشه‌ای هم‌خوان با تم). چون فهرست بازی‌ها (`kBundledGames`) خالی است، حالت خالی با توضیح نشان داده می‌شود؛ اولین بازی فقط باید یک `GameInfo` به همان فهرست اضافه کند.
+- **لابی‌های فعال** در همان شیت: نام بازی، وضعیت، تعداد بازیکن/صف/تماشاگر و دکمه‌های پیوستن، رفتن به صف، ترک، شروع (admin) و حذف (admin). خالی‌بودنش هم حالت خالی خودش را دارد.
+- **پروتکل لابی** (Node و هاست Dart، هر دو): `game_lobby_create/list/join/queue/leave/start/delete/state` با `lobbyId`, `gameId`, `adminId`, `minPlayers`, `maxPlayers`, `players[]`, `queue[]`, `spectators[]`, `status` (`waiting` / `full` / `playing` / `finished` / `cancelled`).
+- **قواعدی که سرور اجرا می‌کند**: ظرفیت (۱ تا ۳۲، `min ≤ max`)، پر شدن صندلی‌ها و رفتن بقیه به صف، ارتقای سر صف به بازیکن وقتی صندلی آزاد می‌شود، تبدیل صف به تماشاگر هنگام شروع بازی، ورود به بازیِ در جریان فقط به‌صورت تماشاگر، رد شدن شروع/حذف از طرف کسی که admin نیست یا بازیکن نیست، بسته شدن لابی وقتی کسی برای بازی نمی‌ماند، و پاک شدن لابی‌های یک روم با حذف روم یا خروج/قطع شدن عضو.
+- **مهمان وب**: در نمای روم یک بخش بازی با همان حالت خالی و فهرست لابی‌های فعال (فقط‌خواندنی) دارد.
+- **مدل‌های Dart**: `GameLobby`، `GameLobbyStatus`، `GameLobbySeat`، `GameInfo`/`kBundledGames` و `GameLobbyController` (هم‌گام با هاست؛ هیچ منطق بازی در آن نیست).
+
 ## ۹. CI (GitHub Actions)
 
 با push روی `main`:
@@ -261,6 +273,14 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 | `kick_member` | `roomId`, `ownerToken`, `targetClientId` | فقط مالک؛ اخراج عضو (مالک قابل اخراج نیست) |
 | `message` | `roomId`, `id`, `iv`, `ciphertext`, `mac`, `timestamp` — یا در روم بدون رمزنگاری: `text` | پیام؛ روم رمزنگاری‌شده فقط پاکت می‌پذیرد و روم بدون رمزنگاری فقط متن ساده |
 | `wrapped_key` | `roomId`, `toId`, `iv`, `ciphertext`, `mac` | کلید روم wrap‌شده برای `toId` |
+| `game_lobby_create` | `roomId`, `gameId`, `minPlayers`?, `maxPlayers`? (پیش‌فرض ۲ و ۸، سقف ۳۲) | ساخت لابی بازی؛ سازنده admin و اولین بازیکن می‌شود |
+| `game_lobby_list` | `roomId` | فهرست لابی‌های فعال روم |
+| `game_lobby_join` | `lobbyId`, `spectator`? | گرفتن صندلی؛ اگر پر بود به صف می‌رود و بازی در جریان فقط تماشا |
+| `game_lobby_queue` | `lobbyId` | درخواست صندلی/صف به‌صورت صریح |
+| `game_lobby_leave` | `lobbyId` | ترک لابی؛ صندلی خالی از سر صف پر می‌شود |
+| `game_lobby_start` | `lobbyId` | فقط admin و فقط به‌عنوان بازیکن؛ صف به تماشاگر تبدیل می‌شود |
+| `game_lobby_delete` | `lobbyId` | فقط admin؛ لابی لغو می‌شود |
+| `game_lobby_state` | `lobbyId` | گرفتن وضعیت یک لابی |
 
 **سرور → کلاینت**
 
@@ -271,6 +291,10 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 | `room_created` | `room: {id, name, memberCount, ownerId, hasPassword, encryptionEnabled}`, `ownerToken` (فقط برای سازنده) |
 | `room_joined` | `roomId`, `name`, `keyHolderId`, `isOwner`, `hasPassword`, `encryptionEnabled`, `members: [{clientId, name, publicKey, isOwner}]`, `history` |
 | `room_password_changed` | `roomId`, `hasPassword` (اعضای حاضر بیرون نمی‌روند) |
+| `game_lobbies` | `roomId`, `lobbies: [{lobbyId, gameId, adminId, minPlayers, maxPlayers, status, players, queue, spectators}]` |
+| `game_lobby_created` | `lobby` (همان ساختار؛ فقط برای سازنده، تا `lobbyId` را بداند) |
+| `game_lobby_state` | `lobby` (به همهٔ اعضای روم، با هر تغییر) |
+| `game_lobby_closed` | `roomId`, `lobbyId`, `reason` (`empty` یا `deleted`) |
 | `room_settings_updated` | `roomId`, `roomIcon`, `deletedMessageMode`, `encryptionEnabled` |
 | `member_joined` | `roomId`, `member`, `keyHolderId` |
 | `member_left` | `roomId`, `clientId` |
@@ -289,6 +313,7 @@ base64 -w0 release.p12 > release.p12.b64     # مقدار ANDROID_KEYSTORE_BASE6
 
 **Local Chat** is a Flutter app (Windows and Android) that talks to a WebSocket host on the LAN. Messages are end-to-end encrypted by default: the server stores and relays only ciphertext, kept in RAM with a cap of 100 messages per room. A room owner can turn that encryption off per room (a loud warning says the host can then read new messages, and messages encrypted before stay encrypted), and a room can carry a password that only gates joining — the host keeps a salted hash of it, never the password itself. Rooms are kept in RAM when they become empty; only the owner can delete a room (`delete_room`), rename it, or remove members. The owner token is given only to the creator and is kept in RAM by the app for the session.
 
+- **Games and lobbies (no game shipped yet)**: the chat header has a gamepad button next to the pin. It opens a sheet with the bundled games (an empty state today, 2 columns on a phone and up to 8 on a desktop, shrinking with the window) and the active lobbies of the room. The host implements the full lobby protocol (`game_lobby_create/list/join/queue/leave/start/delete/state`) with capacity, a waiting queue, spectators, queue-to-player promotion and admin-only start/delete; the app mirrors it through `GameLobby`/`GameLobbyStatus` and `GameLobbyController`.
 - **Server** (`server/`): Node.js + `ws`. Run `npm install && npm start`, `npm test` runs the protocol tests.
 - **Windows build**: the release folder contains `server/` with `node_modules` and a portable `node.exe`. The app starts the bundled server (hidden) when port 8080 is closed and it points to this machine. It shows the LAN address to share.
 - **Android**: connects only; it never runs a host.

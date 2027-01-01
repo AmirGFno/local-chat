@@ -22,7 +22,11 @@
         nameNeeded: 'نام را وارد کنید', roomNeeded: 'نام اتاق را وارد کنید', noKey: 'کلید اتاق هنوز نرسیده است',
         typing: '{name} در حال نوشتن…', typingSomeone: 'کسی در حال نوشتن…',
         passwordNeeded: 'این اتاق رمز دارد. رمز را وارد کنید:', wrongPassword: 'رمز اتاق اشتباه است',
-        locked: 'این اتاق رمز دارد', notEncrypted: 'بدون رمزنگاری سرتاسری', noPassword: 'رمز اتاق را وارد کنید'
+        locked: 'این اتاق رمز دارد', notEncrypted: 'بدون رمزنگاری سرتاسری', noPassword: 'رمز اتاق را وارد کنید',
+        gamesTitle: 'بازی‌ها', gamesEmpty: 'هنوز بازی‌ای در این نسخه نیست',
+        lobbiesEmpty: 'لابی فعالی نیست',
+        lobbyWaiting: 'در انتظار بازیکن', lobbyFull: 'پر', lobbyPlaying: 'در حال بازی',
+        lobbyFinished: 'تمام‌شده', lobbyCancelled: 'لغو‌شده'
       }
     : {
         title: 'Local chat — guest', name: 'Your name', enter: 'Enter', rooms: 'Rooms', refresh: 'Refresh',
@@ -34,7 +38,11 @@
         nameNeeded: 'Enter your name', roomNeeded: 'Enter a room name', noKey: 'The room key has not arrived yet',
         typing: '{name} is typing…', typingSomeone: 'Someone is typing…',
         passwordNeeded: 'This room has a password. Enter it:', wrongPassword: 'Wrong room password',
-        locked: 'Password protected', notEncrypted: 'No end-to-end encryption', noPassword: 'Enter the room password'
+        locked: 'Password protected', notEncrypted: 'No end-to-end encryption', noPassword: 'Enter the room password',
+        gamesTitle: 'Games', gamesEmpty: 'No games in this build yet',
+        lobbiesEmpty: 'No active lobbies',
+        lobbyWaiting: 'Waiting for players', lobbyFull: 'Full', lobbyPlaying: 'Playing',
+        lobbyFinished: 'Finished', lobbyCancelled: 'Cancelled'
       };
 
   // ---------------------------------------------------------------- state
@@ -57,6 +65,7 @@
   var roomHasPassword = false;
   // Kept for this page only, so a reconnect does not ask again. Never stored.
   var roomPassword = '';
+  var lobbies = [];         // active game lobbies of this room (from the host)
   var wantRooms = false;
 
   // ---------------------------------------------------------------- base64 / bytes
@@ -173,6 +182,36 @@
     if (now - typingSentAt < 3000) return;
     typingSentAt = now;
     send({ type: 'typing', roomId: roomId });
+  }
+
+  function lobbyStatusLabel(status) {
+    if (status === 'full') return T.lobbyFull;
+    if (status === 'playing') return T.lobbyPlaying;
+    if (status === 'finished') return T.lobbyFinished;
+    if (status === 'cancelled') return T.lobbyCancelled;
+    return T.lobbyWaiting;
+  }
+
+  /// The games block of the room view: no playable game ships yet, so it shows
+  /// the empty state and the lobbies the host reports.
+  function renderGames() {
+    var title = $('games-title-text');
+    var empty = $('games-empty');
+    var list = $('game-lobbies');
+    if (!title || !empty || !list) return;
+    title.textContent = T.gamesTitle;
+    empty.textContent = lobbies.length ? T.lobbiesEmpty : T.gamesEmpty;
+    list.textContent = '';
+    lobbies.forEach(function (lobby) {
+      var names = (lobby.players || []).map(function (p) { return p.name || '…'; }).join(', ');
+      var extra = [];
+      if ((lobby.queue || []).length) extra.push((lobby.queue || []).length + '⏳');
+      if ((lobby.spectators || []).length) extra.push((lobby.spectators || []).length + '👁');
+      var line = (lobby.gameId || '') + ' · ' + lobbyStatusLabel(lobby.status) + ' · ' +
+        (lobby.players || []).length + '/' + lobby.maxPlayers + (names ? ' · ' + names : '') +
+        (extra.length ? ' · ' + extra.join(' ') : '');
+      list.appendChild(el('li', '', line));
+    });
   }
 
   function renderRoom() {
@@ -297,6 +336,27 @@
         }
         status(String(msg.message || 'error'), true);
         return;
+      case 'game_lobbies':
+        if (msg.roomId === roomId) {
+          lobbies = msg.lobbies || [];
+          renderGames();
+        }
+        return;
+      case 'game_lobby_state':
+      case 'game_lobby_created':
+        if (msg.lobby && msg.lobby.roomId === roomId) {
+          var idx = -1;
+          for (var i = 0; i < lobbies.length; i++) if (lobbies[i].lobbyId === msg.lobby.lobbyId) idx = i;
+          if (idx >= 0) lobbies[idx] = msg.lobby; else lobbies.push(msg.lobby);
+          renderGames();
+        }
+        return;
+      case 'game_lobby_closed':
+        if (msg.roomId === roomId) {
+          lobbies = lobbies.filter(function (l) { return l.lobbyId !== msg.lobbyId; });
+          renderGames();
+        }
+        return;
       case 'room_password_changed':
         if (msg.roomId === roomId) {
           roomHasPassword = msg.hasPassword === true;
@@ -372,6 +432,8 @@
     var payload = { type: 'join_room', roomId: id, publicKey: pubB64 };
     if (secret) payload.password = secret;
     send(payload);
+    lobbies = [];
+    renderGames();
   }
 
   function leftRoom(reason) {
@@ -406,6 +468,8 @@
     items = [];
     seen = new Set();
     (msg.history || []).forEach(function (h) { addItem(h, false); });
+    // The games block mirrors the host's lobbies of this room.
+    send({ type: 'game_lobby_list', roomId: roomId });
     if (!roomEncrypted) {
       // Plaintext room: no key at all, nothing to wait for.
       setKeyState(T.notEncrypted);

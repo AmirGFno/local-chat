@@ -32,6 +32,17 @@ const PASSWORD_HASH_BYTES = 64;
 // A message in a room without end-to-end encryption is plain text.
 const MAX_PLAINTEXT_LENGTH = 20000;
 
+// Game lobbies: rooms can host lobbies for games that are not part of this
+// build yet. The host keeps them in memory and enforces the rules; no game
+// logic lives here.
+const MIN_LOBBY_CAPACITY = 1;
+const MAX_LOBBY_CAPACITY = 32;
+const DEFAULT_LOBBY_MIN = 2;
+const DEFAULT_LOBBY_MAX = 8;
+const MAX_GAME_ID_LENGTH = 64;
+const MAX_LOBBIES_PER_ROOM = 16;
+const LOBBY_STATUSES = new Set(['waiting', 'full', 'playing', 'finished', 'cancelled']);
+
 /// Bytes-ish size of one stored message, for the per-room memory budget.
 function messageSize(message) {
   if (message.ciphertext) return message.ciphertext.length;
@@ -159,6 +170,8 @@ function createChatServer({
   // so a public key alone can never manage a room. Rooms live until the
   // owner deletes them or the server restarts; an empty room is kept.
   const rooms = new Map();
+  /** lobbyId -> lobby. A lobby belongs to one room and lives only in memory. */
+  const lobbies = new Map();
   // Ids of rooms deleted by their owner. Sent to every client on connect and on
   // list_rooms, so members who were offline learn about the deletion. RAM only.
   const deletedRoomIds = new Set(loadTombstones(tombstoneFile));
@@ -370,6 +383,149 @@ function normalizeAvatarId(value) {
    * Removes a client from its current room. Remaining members get
    * member_left. The room itself is kept, even when it becomes empty.
    */
+  // ------------------------------------------------------------- game lobbies
+
+  /** The public shape of a lobby: ids and names, nothing secret. */
+  function lobbyView(lobby) {
+    const nameOf = (clientId) => clients.get(clientId)?.name ?? null;
+    return {
+      lobbyId: lobby.lobbyId,
+      roomId: lobby.roomId,
+      gameId: lobby.gameId,
+      adminId: lobby.adminId,
+      minPlayers: lobby.minPlayers,
+      maxPlayers: lobby.maxPlayers,
+      status: lobby.status,
+      players: lobby.players.map((id) => ({ clientId: id, name: nameOf(id) })),
+      queue: lobby.queue.map((id) => ({ clientId: id, name: nameOf(id) })),
+      spectators: lobby.spectators.map((id) => ({ clientId: id, name: nameOf(id) })),
+      createdAt: lobby.createdAt,
+    };
+  }
+
+  /** Every lobby of one room, oldest first. */
+  function lobbyList(room) {
+    return [...lobbies.values()]
+      .filter((lobby) => lobby.roomId === room.id && lobby.status !== 'cancelled')
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map(lobbyView);
+  }
+
+  function broadcastLobbies(room) {
+    broadcastToRoom(room, { type: 'game_lobbies', roomId: room.id, lobbies: lobbyList(room) });
+  }
+
+  function broadcastLobby(lobby) {
+    const room = rooms.get(lobby.roomId);
+    if (!room) return;
+    broadcastToRoom(room, { type: 'game_lobby_state', lobby: lobbyView(lobby) });
+  }
+
+  /** Where a client sits in a lobby, or null. */
+  function lobbySeat(lobby, clientId) {
+    if (lobby.players.includes(clientId)) return 'player';
+    if (lobby.queue.includes(clientId)) return 'queue';
+    if (lobby.spectators.includes(clientId)) return 'spectator';
+    return null;
+  }
+
+  /** waiting / full follow the player count; playing and finished stay put. */
+  function refreshLobbyStatus(lobby) {
+    if (lobby.status === 'playing' || lobby.status === 'finished' || lobby.status === 'cancelled') return;
+    lobby.status = lobby.players.length >= lobby.maxPlayers ? 'full' : 'waiting';
+  }
+
+  /**
+   * Fills free player seats from the queue, in order, and drops a player who is
+   * gone. Status follows the seat count afterwards.
+   */
+  function fillLobbySeats(lobby) {
+    lobby.players = lobby.players.filter((id) => {
+      const client = clients.get(id);
+      return client && client.roomId === lobby.roomId;
+    });
+    lobby.queue = lobby.queue.filter((id) => {
+      const client = clients.get(id);
+      return client && client.roomId === lobby.roomId;
+    });
+    lobby.spectators = lobby.spectators.filter((id) => {
+      const client = clients.get(id);
+      return client && client.roomId === lobby.roomId;
+    });
+    while (lobby.players.length < lobby.maxPlayers && lobby.queue.length > 0) {
+      lobby.players.push(lobby.queue.shift());
+    }
+    if (!lobby.players.includes(lobby.adminId)) {
+      // The admin seat is passed on, never left empty while somebody is here.
+      const next = lobby.players[0] ?? lobby.queue[0] ?? lobby.spectators[0] ?? null;
+      if (next) lobby.adminId = next;
+    }
+    refreshLobbyStatus(lobby);
+  }
+
+  /** Removes a lobby for good and tells the room. */
+  function closeLobby(lobby, reason) {
+    lobby.status = 'cancelled';
+    lobbies.delete(lobby.lobbyId);
+    const room = rooms.get(lobby.roomId);
+    if (room) {
+      broadcastToRoom(room, {
+        type: 'game_lobby_closed',
+        roomId: room.id,
+        lobbyId: lobby.lobbyId,
+        reason,
+      });
+      broadcastLobbies(room);
+    }
+  }
+
+  /** Takes a client out of every lobby of a room (leaving or disconnecting). */
+  function dropClientFromLobbies(clientId, roomId) {
+    for (const lobby of [...lobbies.values()]) {
+      if (lobby.roomId !== roomId) continue;
+      const seat = lobbySeat(lobby, clientId);
+      if (!seat) continue;
+      lobby.players = lobby.players.filter((id) => id !== clientId);
+      lobby.queue = lobby.queue.filter((id) => id !== clientId);
+      lobby.spectators = lobby.spectators.filter((id) => id !== clientId);
+      if (lobby.players.length === 0 && lobby.queue.length === 0) {
+        closeLobby(lobby, 'empty');
+        continue;
+      }
+      fillLobbySeats(lobby);
+      broadcastLobby(lobby);
+    }
+    const room = rooms.get(roomId);
+    if (room) broadcastLobbies(room);
+  }
+
+  /** The lobby of the caller's room, or an error string. */
+  function lobbyForClient(ws, client, lobbyId) {
+    if (typeof lobbyId !== 'string' || lobbyId.length === 0) {
+      sendError(ws, 'Invalid lobby id');
+      return null;
+    }
+    const lobby = lobbies.get(lobbyId);
+    if (!lobby || lobby.roomId !== client.roomId) {
+      sendError(ws, 'Lobby not found');
+      return null;
+    }
+    return lobby;
+  }
+
+  /** Admin-only lobby actions: the admin must be a player, not a watcher. */
+  function requireLobbyAdmin(ws, lobby, clientId) {
+    if (lobby.adminId !== clientId) {
+      sendError(ws, 'Only the lobby admin can do this');
+      return false;
+    }
+    if (!lobby.players.includes(clientId)) {
+      sendError(ws, 'Only a player can do this');
+      return false;
+    }
+    return true;
+  }
+
   function leaveCurrentRoom(clientId) {
     const client = clients.get(clientId);
     if (!client || !client.roomId) return;
@@ -384,6 +540,8 @@ function normalizeAvatarId(value) {
         if (transfer.senderId === clientId) dropTransfer(room, id, 'sender left', clientId);
       }
     }
+    // Leaving a room also leaves its lobbies.
+    dropClientFromLobbies(clientId, room.id);
     room.members.delete(clientId);
     if (room.members.size > 0) {
       broadcastToRoom(room, { type: 'member_left', roomId: room.id, clientId });
@@ -602,6 +760,10 @@ function normalizeAvatarId(value) {
             const member = clients.get(memberId);
             if (member) member.roomId = null;
           }
+          // A deleted room takes its lobbies with it.
+          for (const lobby of [...lobbies.values()]) {
+            if (lobby.roomId === room.id) lobbies.delete(lobby.lobbyId);
+          }
           room.members.clear();
           room.messages = [];
           rooms.delete(room.id);
@@ -728,6 +890,145 @@ function normalizeAvatarId(value) {
           }
           leaveCurrentRoom(clientId);
           return;
+        }
+
+        // ------------------------------------------------------- game lobbies
+        // A lobby groups members of one room for a game that is not part of
+        // this build yet: the host only keeps the seats and the rules.
+
+        case 'game_lobby_list': {
+          const room = rooms.get(client.roomId);
+          if (!room) return sendError(ws, 'You are not in a room');
+          return send(ws, { type: 'game_lobbies', roomId: room.id, lobbies: lobbyList(room) });
+        }
+
+        case 'game_lobby_create': {
+          const room = rooms.get(client.roomId);
+          if (!room) return sendError(ws, 'You are not in a room');
+          const gameId = data.gameId;
+          if (typeof gameId !== 'string' || gameId.length === 0 || gameId.length > MAX_GAME_ID_LENGTH) {
+            return sendError(ws, 'Invalid game id');
+          }
+          if (lobbyList(room).length >= MAX_LOBBIES_PER_ROOM) {
+            return sendError(ws, 'Too many lobbies in this room');
+          }
+          const minPlayers = data.minPlayers === undefined ? DEFAULT_LOBBY_MIN : data.minPlayers;
+          const maxPlayers = data.maxPlayers === undefined ? DEFAULT_LOBBY_MAX : data.maxPlayers;
+          if (!Number.isInteger(minPlayers) || !Number.isInteger(maxPlayers)
+            || minPlayers < MIN_LOBBY_CAPACITY || maxPlayers > MAX_LOBBY_CAPACITY
+            || minPlayers > maxPlayers) {
+            return sendError(ws, 'Invalid lobby capacity');
+          }
+          const now = Date.now();
+          const lobby = {
+            lobbyId: randomUUID(),
+            roomId: room.id,
+            gameId,
+            adminId: clientId,
+            minPlayers,
+            maxPlayers,
+            status: 'waiting',
+            players: [clientId],
+            queue: [],
+            spectators: [],
+            createdAt: now,
+          };
+          refreshLobbyStatus(lobby);
+          lobbies.set(lobby.lobbyId, lobby);
+          // The creator gets the lobby id back; the room hears about it.
+          send(ws, { type: 'game_lobby_created', lobby: lobbyView(lobby) });
+          broadcastLobby(lobby);
+          return broadcastLobbies(room);
+        }
+
+        case 'game_lobby_join': {
+          const lobby = lobbyForClient(ws, client, data.lobbyId);
+          if (!lobby) return;
+          const seat = lobbySeat(lobby, clientId);
+          if (seat) return send(ws, { type: 'game_lobby_state', lobby: lobbyView(lobby) });
+          // A game in progress can only be watched.
+          const wantsSpectator = data.spectator === true
+            || lobby.status === 'playing'
+            || lobby.status === 'finished';
+          if (wantsSpectator) {
+            lobby.spectators.push(clientId);
+          } else if (lobby.players.length < lobby.maxPlayers) {
+            lobby.players.push(clientId);
+            refreshLobbyStatus(lobby);
+          } else {
+            // Full: the newcomer waits in the queue for a free seat.
+            lobby.queue.push(clientId);
+            refreshLobbyStatus(lobby);
+          }
+          broadcastLobby(lobby);
+          return broadcastLobbies(rooms.get(lobby.roomId));
+        }
+
+        case 'game_lobby_queue': {
+          const lobby = lobbyForClient(ws, client, data.lobbyId);
+          if (!lobby) return;
+          if (lobby.status === 'playing' || lobby.status === 'finished') {
+            return sendError(ws, 'The game already started');
+          }
+          if (lobbySeat(lobby, clientId)) {
+            return sendError(ws, 'You are already in this lobby');
+          }
+          if (lobby.players.length < lobby.maxPlayers) {
+            lobby.players.push(clientId);
+          } else {
+            lobby.queue.push(clientId);
+          }
+          refreshLobbyStatus(lobby);
+          broadcastLobby(lobby);
+          return broadcastLobbies(rooms.get(lobby.roomId));
+        }
+
+        case 'game_lobby_leave': {
+          const lobby = lobbyForClient(ws, client, data.lobbyId);
+          if (!lobby) return;
+          const seat = lobbySeat(lobby, clientId);
+          if (!seat) return sendError(ws, 'You are not in this lobby');
+          lobby.players = lobby.players.filter((id) => id !== clientId);
+          lobby.queue = lobby.queue.filter((id) => id !== clientId);
+          lobby.spectators = lobby.spectators.filter((id) => id !== clientId);
+          if (lobby.players.length === 0 && lobby.queue.length === 0) {
+            // Nobody left to play: the lobby closes instead of lingering.
+            return closeLobby(lobby, 'empty');
+          }
+          fillLobbySeats(lobby);
+          broadcastLobby(lobby);
+          return broadcastLobbies(rooms.get(lobby.roomId));
+        }
+
+        case 'game_lobby_start': {
+          const lobby = lobbyForClient(ws, client, data.lobbyId);
+          if (!lobby) return;
+          if (!requireLobbyAdmin(ws, lobby, clientId)) return;
+          if (lobby.status === 'playing' || lobby.status === 'finished') {
+            return sendError(ws, 'The game already started');
+          }
+          if (lobby.players.length < lobby.minPlayers) {
+            return sendError(ws, 'Not enough players');
+          }
+          lobby.status = 'playing';
+          // Everyone still waiting for a seat watches from now on.
+          lobby.spectators.push(...lobby.queue);
+          lobby.queue = [];
+          broadcastLobby(lobby);
+          return broadcastLobbies(rooms.get(lobby.roomId));
+        }
+
+        case 'game_lobby_delete': {
+          const lobby = lobbyForClient(ws, client, data.lobbyId);
+          if (!lobby) return;
+          if (!requireLobbyAdmin(ws, lobby, clientId)) return;
+          return closeLobby(lobby, 'deleted');
+        }
+
+        case 'game_lobby_state': {
+          const lobby = lobbyForClient(ws, client, data.lobbyId);
+          if (!lobby) return;
+          return send(ws, { type: 'game_lobby_state', lobby: lobbyView(lobby) });
         }
 
         case 'message': {
