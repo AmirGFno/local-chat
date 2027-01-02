@@ -107,7 +107,7 @@ void main() {
       final promos = position.legalMoves().where((move) => move.from == sq('a7')).toList();
       expect(promos, hasLength(4));
       final queen = promos.firstWhere((move) => move.promotion == ChessPieceType.queen);
-      expect(queen.san, 'a8=Q');
+      expect(position.sanFor(queen), 'a8=Q');
       position.makeMove(queen);
       expect(position.pieceAt(sq('a8'))!.type, ChessPieceType.queen);
       expect(position.pieceAt(sq('a8'))!.color, ChessColor.white);
@@ -182,7 +182,7 @@ void main() {
     test('SAN disambiguates two identical pieces', () {
       final position = ChessPosition.fromFen('8/8/8/8/8/8/8/R6R w - - 0 1');
       final moves = position.legalMoves();
-      final san = moves.map((move) => move.san).toSet();
+      final san = moves.map((move) => position.sanFor(move)).toSet();
       expect(san, contains('Rad1'));
       expect(san, contains('Rhd1'));
       // The king is on e1 in the real game, but this test only needs the files.
@@ -193,10 +193,11 @@ void main() {
   group('history', () {
     test('captured pieces are listed by the colour that lost them', () {
       final position = ChessPosition.initial();
-      play(position, ['e2e4', 'd7d5', 'e4d5', 'd8d5', 'b1c3', 'd5e5']);
+      play(position, ['e2e4', 'd7d5', 'e4d5']);
       final captured = position.capturedPieces();
       expect(captured.byBlackLost, hasLength(1));
       expect(captured.byBlackLost.single.type, ChessPieceType.pawn);
+      expect(captured.byBlackLost.single.color, ChessColor.black);
       expect(captured.byWhiteLost, isEmpty);
       // White is a pawn up.
       expect(position.materialBalance(), 100);

@@ -859,6 +859,23 @@ class ChessPosition {
     return played;
   }
 
+  /// The SAN of [move] without the check marker, for a move that is legal in
+  /// this position but has not been played yet (the move list, a hint).
+  ///
+  /// A played move carries its own SAN, check and mate markers included; see
+  /// [makeMove].
+  String sanFor(ChessMove move) {
+    final piece = squares[move.from];
+    if (piece == null) return move.uci;
+    final captured = move.isEnPassant
+        ? squares[(move.from & ~7) | (move.to & 7)]
+        : squares[move.to];
+    if (piece.type == ChessPieceType.king && ((move.to & 7) - (move.from & 7)).abs() == 2) {
+      return (move.to & 7) == 6 ? 'O-O' : 'O-O-O';
+    }
+    return _sanFor(move, captured);
+  }
+
   /// SAN without the check marker, computed on the board before the move.
   String _sanFor(ChessMove move, ChessPiece? captured) {
     final piece = move.piece!;
@@ -1097,9 +1114,9 @@ class ChessPosition {
     if (depth == 0) return 1;
     var nodes = 0;
     for (final move in legalMoves()) {
-      _apply(move);
+      makeMove(move, annotate: false);
       nodes += perft(depth - 1);
-      _revert(move, move.captured);
+      undo();
     }
     return nodes;
   }
