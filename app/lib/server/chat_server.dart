@@ -289,7 +289,7 @@ class _ChessGame {
   _ChessGame({
     required this.whiteId,
     required this.blackId,
-    required this.initialMs,
+    required int initialMs,
     required this.incrementMs,
   })  : clockWhite = initialMs,
         clockBlack = initialMs,

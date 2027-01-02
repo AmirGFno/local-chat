@@ -175,7 +175,12 @@ class GamesSheet extends StatelessWidget {
                 for (final lobby in controller.lobbies)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: _LobbyTile(lobby: lobby, controller: controller, palette: p),
+                    child: _LobbyTile(
+                      lobby: lobby,
+                      controller: controller,
+                      palette: p,
+                      app: app,
+                    ),
                   ),
             ],
           ),
@@ -258,11 +263,17 @@ class _EmptyBlock extends StatelessWidget {
 /// take. The host decides what actually happens; a refused action shows up as a
 /// snackbar from the chat screen's error handling.
 class _LobbyTile extends StatelessWidget {
-  const _LobbyTile({required this.lobby, required this.controller, required this.palette});
+  const _LobbyTile({
+    required this.lobby,
+    required this.controller,
+    required this.palette,
+    required this.app,
+  });
 
   final GameLobby lobby;
   final GameLobbyController controller;
   final Palette palette;
+  final AppController app;
 
   @override
   Widget build(BuildContext context) {
@@ -317,7 +328,7 @@ class _LobbyTile extends StatelessWidget {
                 TextButton(
                   onPressed: () => showChessScreen(
                     context,
-                    app: controller.app,
+                    app: app,
                     roomId: lobby.roomId,
                     lobbyId: lobby.lobbyId,
                     spectate: seat == 'spectator',
