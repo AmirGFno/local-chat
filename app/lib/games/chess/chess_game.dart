@@ -160,6 +160,7 @@ class ChessWireState {
   final String? rematchOfferBy;
   final int startedAt;
 
+  /// True when the host has closed the game out.
   bool get isOver => result != null;
 
   String? idOf(ChessColor color) => color == ChessColor.white ? whiteId : blackId;
@@ -262,7 +263,9 @@ class ChessGameController extends ChangeNotifier {
   /// Checkmate / stalemate / draws, computed on the board.
   ChessStatus get status => position.status();
 
-  bool get isOver => result != null;
+  /// True when the game is over: the host closed it out, or the board is
+  /// finished (a position that came over the wire can be mate already).
+  bool get isOver => result != null || position.status().isOver;
 
   /// True when the game is timed (an online game takes it from the host).
   bool get hasClock {

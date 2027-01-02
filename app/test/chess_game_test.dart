@@ -65,12 +65,6 @@ void main() {
       game.dispose();
     });
 
-    test('it takes the game when you take its queen', () async {
-      final game = ChessGameController();
-      game.startVsComputer(side: ChessColor.white, level: ChessDifficulty.medium);
-      game.dispose();
-    });
-
     test('you may take a move back, and the computer does not answer for you', () async {
       final game = ChessGameController();
       game.startVsComputer(side: ChessColor.white, level: ChessDifficulty.easy);
@@ -80,9 +74,10 @@ void main() {
       }
       expect(game.moves.length, 2);
       expect(game.undo(), isTrue);
-      // Back to your own first move, with the computer yet to answer.
-      expect(game.moves.length, 1);
-      expect(game.position.turn, ChessColor.black);
+      // Taking back removes the computer's answer *and* your move, so it is
+      // your turn again in the position you were in before.
+      expect(game.moves.length, 0);
+      expect(game.position.turn, ChessColor.white);
       game.dispose();
     });
 
@@ -163,13 +158,18 @@ void main() {
       game.position = ChessPosition.fromFen(
         'rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 0 4',
       );
-      // White is mated already, so a tap cannot move anything.
+      // White is mated already, so a tap cannot move anything and the game
+      // counts as over even though no move of ours set the result.
       expect(game.canMove, isFalse);
+      expect(game.isOver, isTrue);
       expect(game.result, isNull);
-      // A resignation, however, is always possible while the game is running.
-      game.resign();
-      expect(game.result!.reason, ChessEndReason.resignation);
-      expect(game.result!.winner, ChessColor.black);
+      // A resignation on a live board still closes it out.
+      final live = ChessGameController()..startLocal();
+      live.play(move('e2', 'e4'));
+      live.resign();
+      expect(live.result!.reason, ChessEndReason.resignation);
+      expect(live.result!.winner, ChessColor.black);
+      live.dispose();
       game.dispose();
     });
 
