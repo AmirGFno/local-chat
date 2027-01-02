@@ -47,6 +47,22 @@ const int _maxLobbyCapacity = 32;
 const int _defaultLobbyMin = 2;
 const int _defaultLobbyMax = 8;
 const int _maxGameIdLength = 64;
+
+/// Chess: the longest game the host keeps, the reasons it accepts and how much
+/// slack a claimed flag gets (the same numbers as server/index.js).
+const int _maxChessMoves = 600;
+const int _chessGraceMs = 2500;
+const Set<String> _chessReasons = {
+  'checkmate',
+  'stalemate',
+  'fiftyMove',
+  'threefold',
+  'insufficientMaterial',
+  'timeout',
+  'resignation',
+  'agreement',
+  'abandoned',
+};
 const int _maxLobbiesPerRoom = 16;
 const int _maxTombstones = 5000;
 const int _maxFileBytes = 10 * 1024 * 1024;
@@ -172,6 +188,16 @@ const Set<String> _guestBlockedTypes = {
   'delete_message',
   'set_room_password',
   'clear_room_password',
+  // Guests are chat and files only: no games, not even as a watcher.
+  'chess_move',
+  'chess_command',
+  'game_lobby_create',
+  'game_lobby_join',
+  'game_lobby_queue',
+  'game_lobby_leave',
+  'game_lobby_start',
+  'game_lobby_delete',
+  'game_lobby_watch',
 };
 
 /// Headers for the guest page (same as server/index.js).
@@ -248,6 +274,52 @@ class _Lobby {
   final List<String> players = [];
   final List<String> queue = [];
   final List<String> spectators = [];
+
+  /// Settings the table was created with (a chess time control).
+  Map<String, dynamic> options = {};
+
+  /// The game played at this table, once it starts (chess only for now).
+  _ChessGame? chess;
+}
+
+/// One chess game, as the host keeps it: the move list, whose turn it is, both
+/// clocks and the result. The board rules live in the app; the host referees
+/// turn order, clocks, seats and endings.
+class _ChessGame {
+  _ChessGame({
+    required this.whiteId,
+    required this.blackId,
+    required int initialMs,
+    required this.incrementMs,
+  })  : clockWhite = initialMs,
+        clockBlack = initialMs,
+        moveAt = DateTime.now().millisecondsSinceEpoch,
+        startedAt = DateTime.now().millisecondsSinceEpoch;
+
+  static const String startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+  String? whiteId;
+  String? blackId;
+  String fen = startFen;
+  final List<Map<String, dynamic>> moves = [];
+  String turn = 'w';
+  int clockWhite;
+  int clockBlack;
+  final int incrementMs;
+  int moveAt;
+  final int startedAt;
+  Map<String, dynamic>? result;
+  String? drawOfferBy;
+  String? rematchOfferBy;
+  final Set<String> rematchAsked = {};
+
+  bool get hasClock => clockWhite > 0 || clockBlack > 0;
+
+  int remaining(String color) {
+    final base = color == 'w' ? clockWhite : clockBlack;
+    final elapsed = turn == color ? DateTime.now().millisecondsSinceEpoch - moveAt : 0;
+    return base - (elapsed < 0 ? 0 : elapsed);
+  }
 }
 
 class _Room {
@@ -663,7 +735,7 @@ class ChatServer {
           minPlayers: minPlayers,
           maxPlayers: maxPlayers,
           createdAt: DateTime.now().millisecondsSinceEpoch,
-        );
+        )..options = _normalizeLobbyOptions(data['options']);
         lobby.players.add(client.id);
         _refreshLobbyStatus(lobby);
         _lobbies[lobby.lobbyId] = lobby;
@@ -744,7 +816,9 @@ class ChatServer {
         final lobby = _lobbyForClient(client, data['lobbyId']);
         if (lobby == null) return;
         if (!_requireLobbyAdmin(client, lobby)) return;
-        if (lobby.status == 'playing' || lobby.status == 'finished') {
+        // A finished chess table starts the next game with the colours swapped.
+        final rematch = lobby.gameId == 'chess' && lobby.status == 'finished';
+        if (!rematch && (lobby.status == 'playing' || lobby.status == 'finished')) {
           return _sendError(client, 'The game already started');
         }
         if (lobby.players.length < lobby.minPlayers) {
@@ -754,9 +828,204 @@ class ChatServer {
         // Everyone still waiting for a seat watches from now on.
         lobby.spectators.addAll(lobby.queue);
         lobby.queue.clear();
+        if (lobby.gameId == 'chess') {
+          _startChess(lobby, swapColours: rematch);
+          _broadcastChess(lobby);
+        }
         _broadcastLobby(lobby);
         final lobbyRoom = _rooms[lobby.roomId];
         if (lobbyRoom != null) _broadcastLobbies(lobbyRoom);
+        return;
+      }
+
+      // ------------------------------------------------------------- chess
+
+      case 'chess_move': {
+        final lobby = _chessLobbyFor(client, data['lobbyId']);
+        if (lobby == null) return;
+        final chess = lobby.chess!;
+        if (chess.result != null) return _sendError(client, 'The game is over');
+        if (lobby.status != 'playing') return _sendError(client, 'The game has not started');
+        final colour = _chessColour(lobby, client.id);
+        if (colour == null) return _sendError(client, 'Only the players can move');
+        if (chess.turn != colour) return _sendError(client, 'It is not your turn');
+        final from = _asInt(data['from']);
+        final to = _asInt(data['to']);
+        if (from == null || to == null || from < 0 || from > 63 || to < 0 || to > 63 || from == to) {
+          return _sendError(client, 'Invalid move');
+        }
+        final rawPromo = data['promo'];
+        final promo = rawPromo is String ? rawPromo.toLowerCase() : null;
+        if (promo != null && !const ['q', 'r', 'b', 'n'].contains(promo)) {
+          return _sendError(client, 'Invalid promotion');
+        }
+        if (chess.moves.length >= _maxChessMoves) {
+          return _finishChess(lobby, {
+            'winner': null,
+            'reason': 'fiftyMove',
+            'by': client.id,
+          });
+        }
+        if (chess.hasClock) {
+          final left = chess.remaining(colour);
+          if (left <= 0) {
+            return _finishChess(lobby, {
+              'winner': colour == 'w' ? 'b' : 'w',
+              'reason': 'timeout',
+              'by': client.id,
+            });
+          }
+          final next = left + chess.incrementMs;
+          if (colour == 'w') {
+            chess.clockWhite = next;
+          } else {
+            chess.clockBlack = next;
+          }
+        }
+        final move = <String, dynamic>{'from': from, 'to': to};
+        if (promo != null) move['promo'] = promo;
+        final san = data['san'];
+        if (san is String && san.length <= 12) move['san'] = san;
+        chess.moves.add(move);
+        final fen = data['fen'];
+        if (fen is String && fen.length <= 120) chess.fen = fen;
+        chess.turn = colour == 'w' ? 'b' : 'w';
+        chess.moveAt = DateTime.now().millisecondsSinceEpoch;
+        chess.drawOfferBy = null;
+        final claimed = data['result'];
+        if (claimed is Map) {
+          final reason = claimed['reason'];
+          if (reason is String && _chessReasons.contains(reason)) {
+            return _finishChess(lobby, {
+              'winner': reason == 'checkmate' ? colour : null,
+              'reason': reason,
+              'by': client.id,
+            });
+          }
+        }
+        _broadcastChess(lobby);
+        return;
+      }
+
+      case 'chess_command': {
+        final lobby = _chessLobbyFor(client, data['lobbyId']);
+        if (lobby == null) return;
+        final chess = lobby.chess!;
+        final colour = _chessColour(lobby, client.id);
+        if (colour == null && lobby.adminId != client.id) {
+          return _sendError(client, 'Only the players can do this');
+        }
+        final action = data['action'];
+        switch (action) {
+          case 'resign':
+            if (colour == null || chess.result != null) return;
+            return _finishChess(lobby, {
+              'winner': colour == 'w' ? 'b' : 'w',
+              'reason': 'resignation',
+              'by': client.id,
+            });
+          case 'draw_offer':
+            if (colour == null || chess.result != null) return;
+            chess.drawOfferBy = client.id;
+            _broadcastChess(lobby);
+            return;
+          case 'draw_accept':
+            if (colour == null || chess.result != null) return;
+            final offerBy = chess.drawOfferBy;
+            if (offerBy == null || offerBy == client.id) {
+              return _sendError(client, 'No draw was offered');
+            }
+            return _finishChess(lobby, {
+              'winner': null,
+              'reason': 'agreement',
+              'by': client.id,
+            });
+          case 'draw_decline':
+            if (colour == null || chess.result != null) return;
+            chess.drawOfferBy = null;
+            _broadcastChess(lobby);
+            return;
+          case 'finish':
+            if (colour == null || chess.result != null) return;
+            final reason = data['reason'];
+            if (reason is! String || !_chessReasons.contains(reason)) {
+              return _sendError(client, 'Unknown reason');
+            }
+            var winner = data['winner'] == 'w' ? 'w' : (data['winner'] == 'b' ? 'b' : null);
+            if (reason == 'checkmate' && winner == null) winner = colour;
+            if (reason == 'timeout' && winner != null) {
+              final loser = winner == 'w' ? 'b' : 'w';
+              if (chess.remaining(loser) > _chessGraceMs) {
+                return _sendError(client, 'That clock has time left');
+              }
+            } else if (const ['checkmate', 'stalemate', 'fiftyMove', 'threefold',
+                'insufficientMaterial'].contains(reason)) {
+              if (colour == chess.turn) return _sendError(client, 'Not the side that moved');
+              if (reason == 'checkmate' && winner != colour) {
+                return _sendError(client, 'A win is the mover\'s');
+              }
+            }
+            return _finishChess(lobby, {
+              'winner': winner,
+              'reason': reason,
+              'by': client.id,
+            });
+          case 'rematch':
+            if (colour == null) return;
+            chess.rematchOfferBy = client.id;
+            chess.rematchAsked.add(client.id);
+            final white = chess.whiteId;
+            final black = chess.blackId;
+            if (white != null && black != null &&
+                chess.rematchAsked.contains(white) &&
+                chess.rematchAsked.contains(black)) {
+              lobby.status = 'playing';
+              _startChess(lobby, swapColours: true);
+              _broadcastChess(lobby);
+              _broadcastLobby(lobby);
+              final room = _rooms[lobby.roomId];
+              if (room != null) _broadcastLobbies(room);
+              return;
+            }
+            _broadcastChess(lobby);
+            return;
+          case 'abort':
+            if (chess.result != null) return;
+            return _finishChess(lobby, {
+              'winner': colour == null ? null : (colour == 'w' ? 'b' : 'w'),
+              'reason': 'abandoned',
+              'by': client.id,
+            });
+          case 'sync':
+            return _send(client, {
+              'type': 'chess_state',
+              'roomId': lobby.roomId,
+              'lobbyId': lobby.lobbyId,
+              'chess': _chessView(lobby),
+            });
+          default:
+            return _sendError(client, 'Unknown chess action');
+        }
+      }
+
+      case 'game_lobby_watch': {
+        final lobby = _lobbyForClient(client, data['lobbyId']);
+        if (lobby == null) return;
+        if (_lobbySeat(lobby, client.id) != null) {
+          return _send(client, {'type': 'game_lobby_state', 'lobby': _lobbyView(lobby)});
+        }
+        lobby.spectators.add(client.id);
+        _broadcastLobby(lobby);
+        final room = _rooms[lobby.roomId];
+        if (room != null) _broadcastLobbies(room);
+        if (lobby.chess != null) {
+          return _send(client, {
+            'type': 'chess_state',
+            'roomId': lobby.roomId,
+            'lobbyId': lobby.lobbyId,
+            'chess': _chessView(lobby),
+          });
+        }
         return;
       }
 
@@ -1422,6 +1691,20 @@ class ChatServer {
   // -------------------------------------------------------- game lobbies
 
   /// The public shape of a lobby: ids and names only.
+  /// A fresh game: colours, clocks and the side to move.
+  void _startChess(_Lobby lobby, {bool swapColours = false}) {
+    final control = lobby.options['timeControl'];
+    final initialMs = control is Map ? (_asInt(control['initialMs']) ?? 0) : 0;
+    final incrementMs = control is Map ? (_asInt(control['incrementMs']) ?? 0) : 0;
+    final seats = lobby.players.take(lobby.maxPlayers).toList();
+    lobby.chess = _ChessGame(
+      whiteId: swapColours ? (seats.length > 1 ? seats[1] : null) : (seats.isEmpty ? null : seats[0]),
+      blackId: swapColours ? (seats.isEmpty ? null : seats[0]) : (seats.length > 1 ? seats[1] : null),
+      initialMs: initialMs,
+      incrementMs: incrementMs,
+    );
+  }
+
   Map<String, dynamic> _lobbyView(_Lobby lobby) {
     List<Map<String, dynamic>> seats(List<String> ids) => [
           for (final id in ids) {'clientId': id, 'name': _clients[id]?.name},
@@ -1437,8 +1720,96 @@ class ChatServer {
       'players': seats(lobby.players),
       'queue': seats(lobby.queue),
       'spectators': seats(lobby.spectators),
+      'options': lobby.options,
       'createdAt': lobby.createdAt,
+      if (lobby.chess != null) 'chess': _chessView(lobby),
     };
+  }
+
+  Map<String, dynamic> _chessView(_Lobby lobby) {
+    final chess = lobby.chess!;
+    return {
+      'lobbyId': lobby.lobbyId,
+      'fen': chess.fen,
+      'moves': chess.moves,
+      'whiteId': chess.whiteId,
+      'blackId': chess.blackId,
+      'turn': chess.turn,
+      'clock': {
+        'w': chess.clockWhite,
+        'b': chess.clockBlack,
+        'inc': chess.incrementMs,
+      },
+      'moveAt': chess.moveAt,
+      'startedAt': chess.startedAt,
+      'result': chess.result,
+      'drawOfferBy': chess.drawOfferBy,
+      'rematchOfferBy': chess.rematchOfferBy,
+    };
+  }
+
+  /// The side a member plays at this table, or null for a watcher.
+  String? _chessColour(_Lobby lobby, String clientId) {
+    final chess = lobby.chess;
+    if (chess != null) {
+      if (chess.whiteId == clientId) return 'w';
+      if (chess.blackId == clientId) return 'b';
+    }
+    final index = lobby.players.indexOf(clientId);
+    if (index == 0) return 'w';
+    if (index == 1) return 'b';
+    return null;
+  }
+
+  void _broadcastChess(_Lobby lobby) {
+    final room = _rooms[lobby.roomId];
+    if (room == null || lobby.chess == null) return;
+    _broadcastToRoom(room, {
+      'type': 'chess_state',
+      'roomId': room.id,
+      'lobbyId': lobby.lobbyId,
+      'chess': _chessView(lobby),
+    });
+  }
+
+  void _finishChess(_Lobby lobby, Map<String, dynamic> result) {
+    final chess = lobby.chess;
+    if (chess == null || chess.result != null) return;
+    chess.result = result;
+    chess.drawOfferBy = null;
+    chess.rematchOfferBy = null;
+    lobby.status = 'finished';
+    _broadcastChess(lobby);
+    _broadcastLobby(lobby);
+    final room = _rooms[lobby.roomId];
+    if (room != null) _broadcastLobbies(room);
+  }
+
+  /// The table of the caller's room, or an error.
+  _Lobby? _chessLobbyFor(_Client client, Object? lobbyId) {
+    final lobby = _lobbyForClient(client, lobbyId);
+    if (lobby == null) return null;
+    if (lobby.chess == null) {
+      _sendError(client, 'This table is not playing anything');
+      return null;
+    }
+    return lobby;
+  }
+
+  /// Only the keys the games use, with sane numbers.
+  Map<String, dynamic> _normalizeLobbyOptions(Object? raw) {
+    if (raw is! Map) return {};
+    final out = <String, dynamic>{};
+    final control = raw['timeControl'];
+    if (control is Map) {
+      final initial = _asInt(control['initialMs']) ?? 0;
+      final increment = _asInt(control['incrementMs']) ?? 0;
+      out['timeControl'] = {
+        'initialMs': initial.clamp(0, 4 * 60 * 60 * 1000),
+        'incrementMs': increment.clamp(0, 120 * 1000),
+      };
+    }
+    return out;
   }
 
   /// Every lobby of one room, oldest first.
@@ -1521,6 +1892,14 @@ class ChatServer {
     for (final lobby in _lobbies.values.toList()) {
       if (lobby.roomId != roomId) continue;
       if (_lobbySeat(lobby, clientId) == null) continue;
+      // A live chess game ends when one of its players walks out.
+      if (lobby.chess != null && lobby.chess!.result == null && lobby.players.contains(clientId)) {
+        _finishChess(lobby, {
+          'winner': _chessColour(lobby, clientId) == 'w' ? 'b' : 'w',
+          'reason': 'abandoned',
+          'by': clientId,
+        });
+      }
       lobby.players.remove(clientId);
       lobby.queue.remove(clientId);
       lobby.spectators.remove(clientId);

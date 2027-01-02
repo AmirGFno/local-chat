@@ -1,4 +1,6 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
+
+import '../i18n/strings.dart';
 
 /// A game the app ships with. The list is bundled so the games grid and the
 /// lobby protocol are ready the day the first game lands; today it is empty.
@@ -19,8 +21,16 @@ class GameInfo {
   final int maxPlayers;
 }
 
-/// Every game bundled with this build. Empty on purpose: there are no games yet.
-const List<GameInfo> kBundledGames = <GameInfo>[];
+/// Every game bundled with this build.
+const List<GameInfo> kBundledGames = <GameInfo>[
+  GameInfo(
+    id: 'chess',
+    name: 'Chess',
+    icon: Icons.grid_on_rounded,
+    minPlayers: 2,
+    maxPlayers: 2,
+  ),
+];
 
 /// The game list entry for [id], or null when this build does not know it (an
 /// older build, or a game that has not shipped).
@@ -82,6 +92,7 @@ class GameLobby {
     required this.players,
     required this.queue,
     required this.spectators,
+    this.options = const {},
     this.createdAt = 0,
   });
 
@@ -103,6 +114,9 @@ class GameLobby {
       players: seats(json['players']),
       queue: seats(json['queue']),
       spectators: seats(json['spectators']),
+      options: json['options'] is Map
+          ? (json['options'] as Map).map((key, value) => MapEntry(key.toString(), value))
+          : const {},
       createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
     );
   }
@@ -121,10 +135,18 @@ class GameLobby {
   /// Members who watch: those who joined a running game, and the queue when the
   /// game starts.
   final List<GameLobbySeat> spectators;
+
+  /// Game specific settings the table was created with (a time control, for
+  /// chess). The host passes them straight through.
+  final Map<String, dynamic> options;
   final int createdAt;
 
   /// Name of the game for this build, or the raw id when it is unknown.
-  String get gameLabel => gameInfoFor(gameId)?.name ?? gameId;
+  String get gameLabel {
+    // A shipped game has a localised name; an unknown one falls back to its id.
+    if (gameId == 'chess') return S.t('chessTitle');
+    return gameInfoFor(gameId)?.name ?? gameId;
+  }
 
   bool get isFull => players.length >= maxPlayers;
 

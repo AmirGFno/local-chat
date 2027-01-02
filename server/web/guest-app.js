@@ -26,7 +26,7 @@
         guestNote: 'شما مهمان هستید: چت و ارسال فایل. ساخت اتاق و مدیریت آن با اعضای برنامه است.',
         guestBadge: 'مهمان', ownerBadge: 'مالک', attach: 'فرستادن فایل (حداکثر ۸ مگابایت)',
         fileTooBig: 'حجم فایل بیشتر از ۸ مگابایت است.', sendingFile: 'در حال رمزنگاری فایل…',
-        downloadFile: 'دریافت فایل'
+        downloadFile: 'دریافت فایل', you: 'شما'
       }
     : {
         title: 'L Chat — guest', name: 'Your name', enter: 'Enter', rooms: 'Rooms', refresh: 'Refresh',
@@ -42,7 +42,7 @@
         guestNote: 'You are a guest: chat and send files. Creating and managing rooms is for app members.',
         guestBadge: 'guest', ownerBadge: 'owner', attach: 'Send a file (max 8 MB)',
         fileTooBig: 'The file is larger than 8 MB.', sendingFile: 'Encrypting the file…',
-        downloadFile: 'Download file'
+        downloadFile: 'Download file', you: 'you'
       };
 
   // ---------------------------------------------------------------- state
@@ -220,20 +220,18 @@
     items.forEach(function (it) {
       if (it.kind === 'notice') { list.appendChild(el('li', 'notice', it.text)); return; }
       var li = el('li', 'msg ' + (it.senderId === me ? 'mine' : 'other'));
-      if (it.senderId !== me) {
-        var who = el('div', 'who');
-        // Avatar picture (hidden when the host has none) then the name.
-        var pic = avatarImg(it.avatarId, 'who-avatar');
-        if (pic) who.appendChild(pic);
-        who.appendChild(document.createTextNode(it.senderName));
-        // Two different badges: the room owner and a browser guest.
-        if (it.senderOwner) who.appendChild(el('span', 'who-badge', '👑 ' + T.ownerBadge));
-        if (it.senderGuest) who.appendChild(el('span', 'who-badge', '🌐 ' + T.guestBadge));
-        li.appendChild(who);
-      } else if (it.senderGuest) {
-        var mineWho = el('div', 'who', T.guestBadge);
-        li.appendChild(mineWho);
-      }
+      // Every message carries the sender's picture *and* their name; the
+      // picture never replaces the name and is not used to tell who wrote it.
+      var who = el('div', 'who');
+      var pic = avatarImg(it.avatarId, 'who-avatar');
+      if (pic) who.appendChild(pic);
+      who.appendChild(document.createTextNode(
+        it.senderName || (it.senderId === me ? T.you : '…')));
+      if (it.senderId === me) who.appendChild(el('span', 'who-badge', T.you));
+      // Two different badges: the room owner and a browser guest.
+      if (it.senderOwner) who.appendChild(el('span', 'who-badge', '👑 ' + T.ownerBadge));
+      if (it.senderGuest) who.appendChild(el('span', 'who-badge', '🌐 ' + T.guestBadge));
+      li.appendChild(who);
       var body = it.state === 'ok' ? it.text
         : it.state === 'file' ? T.file
         : it.state === 'pending' ? '…'

@@ -9,9 +9,10 @@ import 'package:flutter/foundation.dart';
 import '../i18n/strings.dart';
 import '../models/chat_item.dart';
 import '../models/room_icons.dart';
+import 'clock_sync.dart';
 import 'crypto_service.dart';
 import 'file_crypto.dart';
-import 'clock_sync.dart';
+import 'identity_match.dart';
 import 'local_store.dart';
 import 'notifications.dart';
 import 'outbox_store.dart';
@@ -952,19 +953,25 @@ class RoomController extends ChangeNotifier {
     var count = 0;
     for (final item in messages) {
       if (item.state == ItemState.deleted) continue;
-      if (_isMine(item)) continue;
+      if (isMine(item)) continue;
       if (item.referenceTime > lastReadAt) count++;
     }
     unread = count;
   }
 
   /// True when this message was sent by this device.
-  bool _isMine(ChatItem item) {
-    final code = item.senderCode;
-    if (code != null && code.isNotEmpty && ws.userCode != null) return code == ws.userCode;
-    final me = selfId;
-    return me != null && item.senderId == me;
-  }
+  ///
+  /// The device's permanent user code decides it, not the connection id: a
+  /// restart gives this device a new connection id, so a message written before
+  /// the restart would otherwise look like somebody else's. The connection id is
+  /// only the fallback, for a message from a client that has no user code (a
+  /// browser guest) or an older host.
+  bool isMine(ChatItem item) => isMessageFromMe(
+        senderCode: item.senderCode,
+        myCode: ws.userCode,
+        senderId: item.senderId,
+        myId: selfId,
+      );
 
   /// Marks every message up to [at] (reference clock) as read on this device.
   /// The position is saved, so the badge stays cleared after a restart.
@@ -1071,7 +1078,7 @@ class RoomController extends ChangeNotifier {
     _merge([item], persist: true).then((_) {
       _recountUnread();
       // Another device wrote this: the app may show a badge or a notification.
-      if (!_isMine(item)) onMessageFromOther?.call(item);
+      if (!isMine(item)) onMessageFromOther?.call(item);
       _changed();
     });
   }
@@ -1930,7 +1937,7 @@ class RoomController extends ChangeNotifier {
   /// turn into "read". Only one receipt per message is sent.
   void _receiptForNewest() {
     for (final item in messages.reversed) {
-      if (!_isMine(item)) {
+      if (!isMine(item)) {
         if (item.state == ItemState.ready) sendReadReceipt(item);
         return;
       }

@@ -82,8 +82,46 @@ jobs:
           path: app/analyze.log
           if-no-files-found: warn
 
-      - name: Run app tests (WebSocket protocol, guest page, LAN address, glass theme)
-        run: flutter test
+      - name: Run app tests (WebSocket protocol, guest page, LAN address, chess, theme)
+        shell: bash
+        # The log is turned into one annotation per failing test, so a failure
+        # can be read from the checks API without downloading the run log.
+        run: |
+          set +e
+          flutter test --reporter expanded 2>&1 | tee test.log
+          code=${PIPESTATUS[0]}
+          { echo '## flutter test'; echo '```'; tail -n 250 test.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          python3 - test.log <<'PY'
+          import re, sys
+
+          def esc(text):
+              return text.replace('%', '%25').replace('\r', '').replace('\n', ' ')[:900]
+
+          current, details, seen = None, [], 0
+
+          def flush():
+              global current, details
+              if current is None:
+                  return
+              message = ' | '.join(details[:6]) if details else 'failed'
+              print('::error title=' + esc(current) + '::' + esc(message))
+              current, details = None, []
+
+          for line in open(sys.argv[1], encoding='utf-8', errors='replace'):
+              m = re.match(r'^\d\d:\d\d \+\d+(?: ~\d+)? -(\d+): (.*?) \[E\]$', line.strip())
+              if m:
+                  flush()
+                  current = m.group(2)
+                  seen += 1
+                  continue
+              if current is not None:
+                  stripped = line.strip()
+                  if stripped and not stripped.startswith('package:') and 'dart:' not in stripped:
+                      details.append(stripped)
+          flush()
+          print(f'::notice::{seen} failing test(s)')
+          PY
+          exit "$code"
 
   android:
     name: Android APK

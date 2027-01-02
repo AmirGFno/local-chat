@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../app/app_controller.dart';
 import '../models/game_lobby.dart';
 import 'ws_service.dart';
 
@@ -19,6 +20,10 @@ class GameLobbyController extends ChangeNotifier {
 
   final WsService ws;
   final String roomId;
+
+  /// The app controller that owns [ws]; a game screen needs it for the palette
+  /// and the settings.
+  AppController? app;
 
   /// Lobbies of this room, oldest first.
   List<GameLobby> lobbies = const [];
@@ -80,15 +85,25 @@ class GameLobbyController extends ChangeNotifier {
 
   /// Creates a lobby for [gameId]; the creator becomes its admin and first
   /// player. Returns false when there is no connection.
-  bool create(String gameId, {int? minPlayers, int? maxPlayers}) {
+  bool create(
+    String gameId, {
+    int? minPlayers,
+    int? maxPlayers,
+    Map<String, dynamic>? options,
+  }) {
     return ws.send({
       'type': 'game_lobby_create',
       'roomId': roomId,
       'gameId': gameId,
       if (minPlayers != null) 'minPlayers': minPlayers,
       if (maxPlayers != null) 'maxPlayers': maxPlayers,
+      if (options != null && options.isNotEmpty) 'options': options,
     });
   }
+
+  /// Watches a table without taking a seat (chess spectators).
+  bool watch(String lobbyId) =>
+      ws.send({'type': 'game_lobby_watch', 'roomId': roomId, 'lobbyId': lobbyId});
 
   /// Takes a seat (or a place in the queue when the lobby is full).
   bool join(String lobbyId) =>
