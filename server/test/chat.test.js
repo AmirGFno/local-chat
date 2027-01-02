@@ -1762,3 +1762,203 @@ test('members and messages carry the guest and owner badges', async () => {
   guest.close();
   owner.ws.close();
 });
+
+// ------------------------------------------------------------------- chess
+
+/** A room with two members and a chess table the owner has started. */
+async function chessTable(control = { initialMs: 0, incrementMs: 0 }) {
+  const white = await joinAs('White');
+  const roomId = await createRoom(white);
+  const black = await joinAs('Black');
+  send(black.ws, { type: 'join_room', roomId, publicKey: black.publicKey });
+  await next(black.ws, 'room_joined');
+  send(white.ws, {
+    type: 'game_lobby_create',
+    roomId,
+    gameId: 'chess',
+    minPlayers: 2,
+    maxPlayers: 2,
+    options: { timeControl: control },
+  });
+  const lobby = (await next(white.ws, 'game_lobby_created')).lobby;
+  send(black.ws, { type: 'game_lobby_join', lobbyId: lobby.lobbyId });
+  await next(black.ws, 'game_lobby_state');
+  send(white.ws, { type: 'game_lobby_start', lobbyId: lobby.lobbyId });
+  const chess = (await next(white.ws, 'chess_state')).chess;
+  await next(black.ws, 'chess_state');
+  return { white, black, roomId, lobby, lobbyId: lobby.lobbyId, chess };
+}
+
+test('a chess table starts with the two seats, the option and no moves', async () => {
+  const { white, black, chess, lobby } = await chessTable({ initialMs: 60000, incrementMs: 1000 });
+  assert.equal(lobby.options.timeControl.initialMs, 60000);
+  assert.equal(chess.whiteId, white.clientId);
+  assert.equal(chess.blackId, black.clientId);
+  assert.deepEqual(chess.moves, []);
+  assert.equal(chess.turn, 'w');
+  assert.equal(chess.clock.w, 60000);
+  assert.equal(chess.clock.b, 60000);
+  assert.equal(chess.clock.inc, 1000);
+  assert.equal(chess.fen, 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+  assert.equal(chess.result, null);
+  white.ws.close();
+  black.ws.close();
+});
+
+test('moves are relayed in turn order and both players see them', async () => {
+  const { white, black, lobbyId } = await chessTable();
+  send(white.ws, { type: 'chess_move', lobbyId, from: 12, to: 28, san: 'e4', promo: undefined });
+  const afterWhite = await next(black.ws, 'chess_state', (m) => m.chess.moves.length === 1);
+  assert.equal(afterWhite.chess.moves[0].from, 12);
+  assert.equal(afterWhite.chess.moves[0].to, 28);
+  assert.equal(afterWhite.chess.moves[0].san, 'e4');
+  assert.equal(afterWhite.chess.turn, 'b');
+  send(black.ws, { type: 'chess_move', lobbyId, from: 52, to: 36, san: 'e5' });
+  const afterBlack = await next(white.ws, 'chess_state', (m) => m.chess.moves.length === 2);
+  assert.equal(afterBlack.chess.moves[1].san, 'e5');
+  assert.equal(afterBlack.chess.turn, 'w');
+  white.ws.close();
+  black.ws.close();
+});
+
+test('a move out of turn, from a watcher, or with a bad square is refused', async () => {
+  const { white, black, roomId, lobbyId } = await chessTable();
+  const watcher = await joinAs('Watcher');
+  send(watcher.ws, { type: 'join_room', roomId, publicKey: watcher.publicKey });
+  await next(watcher.ws, 'room_joined');
+
+  send(black.ws, { type: 'chess_move', lobbyId, from: 52, to: 36 });
+  assert.match((await next(black.ws, 'error')).message, /not your turn/i);
+
+  send(watcher.ws, { type: 'game_lobby_watch', lobbyId });
+  await next(watcher.ws, 'chess_state');
+  send(watcher.ws, { type: 'chess_move', lobbyId, from: 12, to: 28 });
+  assert.match((await next(watcher.ws, 'error')).message, /Only the players/i);
+
+  send(white.ws, { type: 'chess_move', lobbyId, from: -1, to: 99 });
+  assert.match((await next(white.ws, 'error')).message, /Invalid move/i);
+
+  send(white.ws, { type: 'chess_move', lobbyId, from: 12, to: 28, promo: 'k' });
+  assert.match((await next(white.ws, 'error')).message, /Invalid promotion/i);
+
+  // A watcher does see the moves.
+  send(white.ws, { type: 'chess_move', lobbyId, from: 12, to: 28, san: 'e4' });
+  const watched = await next(watcher.ws, 'chess_state', (m) => m.chess.moves.length === 1);
+  assert.equal(watched.chess.moves[0].san, 'e4');
+  white.ws.close();
+  black.ws.close();
+  watcher.ws.close();
+});
+
+test('a claimed checkmate ends the game once, with the mover as the winner', async () => {
+  const { white, black, lobbyId } = await chessTable();
+  send(white.ws, {
+    type: 'chess_move',
+    lobbyId,
+    from: 20,
+    to: 4,
+    san: 'Qh4#',
+    result: { reason: 'checkmate' },
+  });
+  const finished = await next(black.ws, 'chess_state', (m) => m.chess.result !== null);
+  assert.equal(finished.chess.result.reason, 'checkmate');
+  assert.equal(finished.chess.result.winner, 'w');
+  const lobbyState = await next(black.ws, 'game_lobby_state', (m) => m.lobby.status === 'finished');
+  assert.equal(lobbyState.lobby.status, 'finished');
+  // No more moves.
+  send(black.ws, { type: 'chess_move', lobbyId, from: 52, to: 36 });
+  assert.match((await next(black.ws, 'error')).message, /over/i);
+  white.ws.close();
+  black.ws.close();
+});
+
+test('a draw offer, its acceptance and the rematch handshake', async () => {
+  const { white, black, lobbyId } = await chessTable();
+  send(black.ws, { type: 'chess_command', lobbyId, action: 'draw_offer' });
+  const offered = await next(white.ws, 'chess_state', (m) => m.chess.drawOfferBy === black.clientId);
+  assert.equal(offered.chess.drawOfferBy, black.clientId);
+
+  send(white.ws, { type: 'chess_command', lobbyId, action: 'draw_accept' });
+  const drawn = await next(
+    black.ws,
+    'chess_state',
+    (m) => m.chess.result !== null && m.chess.result.reason === 'agreement',
+  );
+  assert.equal(drawn.chess.result.reason, 'agreement');
+  assert.equal(drawn.chess.result.winner, null);
+
+  // Both players asking for a rematch starts a new game, colours swapped.
+  send(white.ws, { type: 'chess_command', lobbyId, action: 'rematch' });
+  await next(white.ws, 'chess_state', (m) => m.chess.rematchOfferBy !== null);
+  send(black.ws, { type: 'chess_command', lobbyId, action: 'rematch' });
+  const rematch = await next(
+    white.ws,
+    'chess_state',
+    (m) => m.chess.moves.length === 0 && m.chess.result === null,
+  );
+  assert.equal(rematch.chess.whiteId, black.clientId);
+  assert.equal(rematch.chess.blackId, white.clientId);
+
+  // Resigning gives the game to the other side.
+  send(white.ws, { type: 'chess_command', lobbyId, action: 'resign' });
+  const resigned = await next(
+    black.ws,
+    'chess_state',
+    (m) => m.chess.result !== null && m.chess.result.reason === 'resignation',
+  );
+  assert.equal(resigned.chess.result.reason, 'resignation');
+  // After the swap the first device plays black, so its resignation gives the
+  // white colour the game.
+  assert.equal(resigned.chess.result.winner, 'w');
+  white.ws.close();
+  black.ws.close();
+});
+
+test('the clocks belong to the host and a flag is only accepted when it fell', async () => {
+  const { white, black, lobbyId } = await chessTable({ initialMs: 30000, incrementMs: 0 });
+  send(white.ws, { type: 'chess_move', lobbyId, from: 12, to: 28, san: 'e4' });
+  const state = await next(black.ws, 'chess_state', (m) => m.chess.moves.length === 1);
+  assert.ok(state.chess.clock.w <= 30000);
+  assert.ok(state.chess.clock.w > 0);
+  assert.equal(state.chess.clock.b, 30000);
+  assert.ok(state.chess.moveAt > 0);
+
+  // Black claims white's flag while white still has time: refused.
+  send(black.ws, {
+    type: 'chess_command', lobbyId, action: 'finish', winner: 'b', reason: 'timeout',
+  });
+  assert.match((await next(black.ws, 'error')).message, /time left/i);
+  white.ws.close();
+  black.ws.close();
+});
+
+test('a player leaving ends a live game', async () => {
+  const { white, black, roomId, lobbyId } = await chessTable();
+  void lobbyId;
+  send(white.ws, { type: 'leave_room', roomId });
+  white.ws.close();
+  const abandoned = await next(
+    black.ws,
+    'chess_state',
+    (m) => m.chess.result !== null && m.chess.result.reason === 'abandoned',
+  );
+  assert.equal(abandoned.chess.result.reason, 'abandoned');
+  assert.equal(abandoned.chess.result.winner, 'b');
+  black.ws.close();
+});
+
+test('a guest may not play or watch chess', async () => {
+  const owner = await joinAs('Owner');
+  const roomId = await createRoom(owner);
+  const guest = await connect(URL, { origin: 'http://localhost' });
+  send(guest, { type: 'join', name: 'Web', publicKey: publicKey() });
+  await next(guest, 'welcome');
+  send(guest, { type: 'join_room', roomId, publicKey: publicKey() });
+  await next(guest, 'room_joined');
+  send(guest, { type: 'game_lobby_create', roomId, gameId: 'chess' });
+  assert.match((await next(guest, 'error')).message, /Guests/);
+  send(guest, { type: 'chess_move', lobbyId: 'x', from: 1, to: 2 });
+  assert.match((await next(guest, 'error')).message, /Guests/);
+  guest.close();
+  owner.ws.close();
+});

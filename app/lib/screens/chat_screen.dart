@@ -88,7 +88,7 @@ class _ChatScreenState extends State<ChatScreen> {
       password: widget.password,
       outbox: app.outbox,
     );
-    _lobbies = GameLobbyController(ws: app.ws, roomId: widget.roomId);
+    _lobbies = GameLobbyController(ws: app.ws, roomId: widget.roomId)..app = app;
     _room.onRead = (at) => app.markRoomRead(widget.roomId, at);
     _room.onMessageFromOther = _onForeignMessage;
     _room.addListener(_onRoomChanged);
@@ -544,8 +544,10 @@ class _ChatScreenState extends State<ChatScreen> {
     _lobbies.requestList();
     showGamesSheet(
       context,
+      app: AppScope.read(context),
       controller: _lobbies,
       roomName: _room.name.isEmpty ? widget.roomName : _room.name,
+      roomId: widget.roomId,
     );
   }
 

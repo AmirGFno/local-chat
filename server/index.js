@@ -145,6 +145,10 @@ const GUEST_BLOCKED_TYPES = new Set([
   // management, no rules of a room.
   'create_room', 'delete_room', 'set_room_settings', 'rename_room', 'kick_member',
   'delete_message', 'set_room_password', 'clear_room_password',
+  // Guests are chat and files only: no games, not even as a watcher.
+  'chess_move', 'chess_command', 'game_lobby_create', 'game_lobby_join',
+  'game_lobby_queue', 'game_lobby_leave', 'game_lobby_start', 'game_lobby_delete',
+  'game_lobby_watch',
 ]);
 
 // The guest page is built from server/web by scripts/build-guest-page.js.
@@ -473,8 +477,116 @@ function normalizeAvatarId(value) {
       players: lobby.players.map((id) => ({ clientId: id, name: nameOf(id) })),
       queue: lobby.queue.map((id) => ({ clientId: id, name: nameOf(id) })),
       spectators: lobby.spectators.map((id) => ({ clientId: id, name: nameOf(id) })),
+      options: lobby.options ?? {},
       createdAt: lobby.createdAt,
+      ...(lobby.chess ? { chess: chessView(lobby.chess, lobby.lobbyId) } : {}),
     };
+  }
+
+  // ------------------------------------------------------------------ chess
+  // The host keeps one game per table: whose turn it is, the moves, both
+  // clocks and the result. The board rules live in the app (both players run
+  // the same engine); the host is the referee for turn order, clocks, seats and
+  // endings, which is what keeps two devices in step.
+
+  const CHESS_REASONS = new Set([
+    'checkmate', 'stalemate', 'fiftyMove', 'threefold', 'insufficientMaterial',
+    'timeout', 'resignation', 'agreement', 'abandoned',
+  ]);
+  const MAX_CHESS_MOVES = 600;
+  const CHESS_GRACE_MS = 2500;
+
+  /** A fresh game for a table: colours, clocks and the side to move. */
+  function newChessGame(lobby, { swapColours = false } = {}) {
+    const seats = lobby.players.slice(0, lobby.maxPlayers);
+    const options = lobby.options ?? {};
+    const control = options.timeControl ?? {};
+    const initialMs = Number.isInteger(control.initialMs) ? control.initialMs : 0;
+    const incrementMs = Number.isInteger(control.incrementMs) ? control.incrementMs : 0;
+    const whiteId = swapColours ? seats[1] : seats[0];
+    const blackId = swapColours ? seats[0] : seats[1];
+    return {
+      fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      moves: [],
+      whiteId: whiteId ?? null,
+      blackId: blackId ?? null,
+      turn: 'w',
+      clock: { w: initialMs, b: initialMs, inc: incrementMs },
+      moveAt: Date.now(),
+      startedAt: Date.now(),
+      result: null,
+      drawOfferBy: null,
+      rematchOfferBy: null,
+    };
+  }
+
+  function chessView(chess, lobbyId) {
+    return {
+      lobbyId,
+      fen: chess.fen,
+      moves: chess.moves,
+      whiteId: chess.whiteId,
+      blackId: chess.blackId,
+      turn: chess.turn,
+      clock: chess.clock,
+      moveAt: chess.moveAt,
+      startedAt: chess.startedAt,
+      result: chess.result,
+      drawOfferBy: chess.drawOfferBy,
+      rematchOfferBy: chess.rematchOfferBy,
+    };
+  }
+
+  function broadcastChess(lobby) {
+    if (!lobby.chess) return;
+    const room = rooms.get(lobby.roomId);
+    if (!room) return;
+    broadcastToRoom(room, {
+      type: 'chess_state',
+      roomId: room.id,
+      lobbyId: lobby.lobbyId,
+      chess: chessView(lobby.chess, lobby.lobbyId),
+    });
+  }
+
+  function colorOfSeat(lobby, clientId) {
+    if (lobby.chess) {
+      if (lobby.chess.whiteId === clientId) return 'w';
+      if (lobby.chess.blackId === clientId) return 'b';
+    }
+    const index = lobby.players.indexOf(clientId);
+    if (index === 0) return 'w';
+    if (index === 1) return 'b';
+    return null;
+  }
+
+  function chessRemaining(chess, color) {
+    const base = color === 'w' ? chess.clock.w : chess.clock.b;
+    const elapsed = chess.turn === color ? Math.max(0, Date.now() - chess.moveAt) : 0;
+    return base - elapsed;
+  }
+
+  /** Ends the game for everyone watching the table. */
+  function finishChess(lobby, result) {
+    if (!lobby.chess || lobby.chess.result) return;
+    lobby.chess.result = result;
+    lobby.chess.drawOfferBy = null;
+    lobby.chess.rematchOfferBy = null;
+    lobby.status = 'finished';
+    broadcastChess(lobby);
+    broadcastLobby(lobby);
+    broadcastLobbies(rooms.get(lobby.roomId));
+  }
+
+  /** The table of the caller's room, or an error string. */
+  function chessLobbyFor(ws, client, lobbyId) {
+    const lobby = lobbyForClient(ws, client, lobbyId);
+    if (!lobby) return null;
+    if (!lobby.chess) {
+      sendError(ws, 'This table is not playing anything');
+      return null;
+    }
+    return lobby;
   }
 
   /** Every lobby of one room, oldest first. */
@@ -559,6 +671,14 @@ function normalizeAvatarId(value) {
       if (lobby.roomId !== roomId) continue;
       const seat = lobbySeat(lobby, clientId);
       if (!seat) continue;
+      // A live chess game ends when one of its players walks out.
+      if (lobby.chess && !lobby.chess.result && lobby.players.includes(clientId)) {
+        finishChess(lobby, {
+          winner: colorOfSeat(lobby, clientId) === 'w' ? 'b' : 'w',
+          reason: 'abandoned',
+          by: clientId,
+        });
+      }
       lobby.players = lobby.players.filter((id) => id !== clientId);
       lobby.queue = lobby.queue.filter((id) => id !== clientId);
       lobby.spectators = lobby.spectators.filter((id) => id !== clientId);
@@ -571,6 +691,23 @@ function normalizeAvatarId(value) {
     }
     const room = rooms.get(roomId);
     if (room) broadcastLobbies(room);
+  }
+
+  /** Game options travel to every client, so only known keys with sane values
+   *  are kept. */
+  function normalizeLobbyOptions(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    const control = raw.timeControl;
+    if (control && typeof control === 'object') {
+      const initialMs = Number.isFinite(control.initialMs) ? Math.round(control.initialMs) : 0;
+      const incrementMs = Number.isFinite(control.incrementMs) ? Math.round(control.incrementMs) : 0;
+      out.timeControl = {
+        initialMs: Math.min(Math.max(initialMs, 0), 4 * 60 * 60 * 1000),
+        incrementMs: Math.min(Math.max(incrementMs, 0), 120 * 1000),
+      };
+    }
+    return out;
   }
 
   /** The lobby of the caller's room, or an error string. */
@@ -1008,6 +1145,7 @@ function normalizeAvatarId(value) {
             players: [clientId],
             queue: [],
             spectators: [],
+            options: normalizeLobbyOptions(data.options),
             createdAt: now,
           };
           refreshLobbyStatus(lobby);
@@ -1081,7 +1219,10 @@ function normalizeAvatarId(value) {
           const lobby = lobbyForClient(ws, client, data.lobbyId);
           if (!lobby) return;
           if (!requireLobbyAdmin(ws, lobby, clientId)) return;
-          if (lobby.status === 'playing' || lobby.status === 'finished') {
+          // A finished chess table starts the next game with the colours
+          // swapped, so the same two people can play again.
+          const rematch = lobby.gameId === 'chess' && lobby.status === 'finished';
+          if (!rematch && (lobby.status === 'playing' || lobby.status === 'finished')) {
             return sendError(ws, 'The game already started');
           }
           if (lobby.players.length < lobby.minPlayers) {
@@ -1091,8 +1232,192 @@ function normalizeAvatarId(value) {
           // Everyone still waiting for a seat watches from now on.
           lobby.spectators.push(...lobby.queue);
           lobby.queue = [];
+          if (lobby.gameId === 'chess') {
+            lobby.chess = newChessGame(lobby, { swapColours: rematch });
+            broadcastChess(lobby);
+          }
           broadcastLobby(lobby);
           return broadcastLobbies(rooms.get(lobby.roomId));
+        }
+
+        // ------------------------------------------------------- chess
+        // The host relays and referees one game per table. Moves are checked
+        // against the seat and the turn, the clocks are the host's, and the
+        // result is set once.
+
+        case 'chess_move': {
+          const lobby = chessLobbyFor(ws, client, data.lobbyId);
+          if (!lobby) return;
+          const chess = lobby.chess;
+          if (chess.result) return sendError(ws, 'The game is over');
+          if (lobby.status !== 'playing') return sendError(ws, 'The game has not started');
+          const color = colorOfSeat(lobby, clientId);
+          if (!color) return sendError(ws, 'Only the players can move');
+          if (chess.turn !== color) return sendError(ws, 'It is not your turn');
+          const from = data.from;
+          const to = data.to;
+          if (!Number.isInteger(from) || !Number.isInteger(to)
+            || from < 0 || from > 63 || to < 0 || to > 63 || from === to) {
+            return sendError(ws, 'Invalid move');
+          }
+          const promo = typeof data.promo === 'string' ? data.promo.toLowerCase() : undefined;
+          if (promo !== undefined && !['q', 'r', 'b', 'n'].includes(promo)) {
+            return sendError(ws, 'Invalid promotion');
+          }
+          if (chess.moves.length >= MAX_CHESS_MOVES) {
+            return finishChess(lobby, { winner: null, reason: 'fiftyMove', by: clientId });
+          }
+          // Clock: the mover spends the time since their turn began and gets
+          // the increment. A flag that already fell ends the game instead.
+          if (chess.clock.w > 0 || chess.clock.b > 0) {
+            const left = chessRemaining(chess, color);
+            if (left <= 0) {
+              return finishChess(lobby, {
+                winner: color === 'w' ? 'b' : 'w',
+                reason: 'timeout',
+                by: clientId,
+              });
+            }
+            const next = left + chess.clock.inc;
+            if (color === 'w') chess.clock.w = next; else chess.clock.b = next;
+          }
+          const move = { from, to };
+          if (promo) move.promo = promo;
+          if (typeof data.san === 'string' && data.san.length <= 12) move.san = data.san;
+          chess.moves.push(move);
+          if (typeof data.fen === 'string' && data.fen.length <= 120) chess.fen = data.fen;
+          chess.turn = color === 'w' ? 'b' : 'w';
+          chess.moveAt = Date.now();
+          chess.drawOfferBy = null;
+          if (data.result && typeof data.result === 'object') {
+            const reason = typeof data.result.reason === 'string' ? data.result.reason : '';
+            if (CHESS_REASONS.has(reason)) {
+              const winner = reason === 'checkmate'
+                ? color
+                : null;
+              finishChess(lobby, { winner, reason, by: clientId });
+              return;
+            }
+          }
+          broadcastChess(lobby);
+          return;
+        }
+
+        case 'chess_command': {
+          const lobby = chessLobbyFor(ws, client, data.lobbyId);
+          if (!lobby) return;
+          const chess = lobby.chess;
+          const color = colorOfSeat(lobby, clientId);
+          const spectator = !color;
+          if (spectator && lobby.adminId !== clientId) {
+            return sendError(ws, 'Only the players can do this');
+          }
+          switch (data.action) {
+            case 'resign': {
+              if (!color || chess.result) return;
+              return finishChess(lobby, {
+                winner: color === 'w' ? 'b' : 'w',
+                reason: 'resignation',
+                by: clientId,
+              });
+            }
+            case 'draw_offer': {
+              if (!color || chess.result) return;
+              chess.drawOfferBy = clientId;
+              return broadcastChess(lobby);
+            }
+            case 'draw_accept': {
+              if (!color || chess.result) return;
+              // The other player has to have offered it.
+              const offerBy = chess.drawOfferBy;
+              if (!offerBy || offerBy === clientId) return sendError(ws, 'No draw was offered');
+              return finishChess(lobby, { winner: null, reason: 'agreement', by: clientId });
+            }
+            case 'draw_decline': {
+              if (!color || chess.result) return;
+              chess.drawOfferBy = null;
+              return broadcastChess(lobby);
+            }
+            case 'finish': {
+              if (!color || chess.result) return;
+              const reason = typeof data.reason === 'string' ? data.reason : '';
+              if (!CHESS_REASONS.has(reason)) return sendError(ws, 'Unknown reason');
+              let winner = data.winner === 'w' ? 'w' : (data.winner === 'b' ? 'b' : null);
+              if (reason === 'timeout') {
+                // A flag only counts against the side whose clock really ran
+                // out (with a small grace for the network).
+                if (winner !== null) {
+                  const loser = winner === 'w' ? 'b' : 'w';
+                  if (chessRemaining(chess, loser) > CHESS_GRACE_MS) {
+                    return sendError(ws, 'That clock has time left');
+                  }
+                }
+              } else if (reason === 'checkmate' || reason === 'stalemate'
+                || reason === 'fiftyMove' || reason === 'threefold'
+                || reason === 'insufficientMaterial') {
+                // A board verdict comes from the player who just moved.
+                if (color === chess.turn) return sendError(ws, 'Not the side that moved');
+              }
+              return finishChess(lobby, { winner, reason, by: clientId });
+            }
+            case 'rematch': {
+              if (!color) return;
+              chess.rematchOfferBy = clientId;
+              const otherSeat = color === 'w' ? chess.blackId : chess.whiteId;
+              const other = rooms.get(lobby.roomId)?.members.has(otherSeat);
+              if (!other) return sendError(ws, 'The other player is not here');
+              // Both players wanting it starts the next game at once.
+              const asked = chess._rematchAsked instanceof Set ? chess._rematchAsked : new Set();
+              asked.add(clientId);
+              chess._rematchAsked = asked;
+              if (asked.has(chess.whiteId) && asked.has(chess.blackId)) {
+                lobby.status = 'playing';
+                lobby.chess = newChessGame(lobby, { swapColours: true });
+                broadcastChess(lobby);
+                broadcastLobby(lobby);
+                return broadcastLobbies(rooms.get(lobby.roomId));
+              }
+              return broadcastChess(lobby);
+            }
+            case 'abort': {
+              if (chess.result) return;
+              return finishChess(lobby, {
+                winner: color ? (color === 'w' ? 'b' : 'w') : null,
+                reason: 'abandoned',
+                by: clientId,
+              });
+            }
+            case 'sync': {
+              return send(ws, {
+                type: 'chess_state',
+                roomId: lobby.roomId,
+                lobbyId: lobby.lobbyId,
+                chess: chessView(chess, lobby.lobbyId),
+              });
+            }
+            default:
+              return sendError(ws, 'Unknown chess action');
+          }
+        }
+
+        case 'game_lobby_watch': {
+          const lobby = lobbyForClient(ws, client, data.lobbyId);
+          if (!lobby) return;
+          if (lobbySeat(lobby, clientId)) {
+            return send(ws, { type: 'game_lobby_state', lobby: lobbyView(lobby) });
+          }
+          lobby.spectators.push(clientId);
+          broadcastLobby(lobby);
+          broadcastLobbies(rooms.get(lobby.roomId));
+          if (lobby.chess) {
+            return send(ws, {
+              type: 'chess_state',
+              roomId: lobby.roomId,
+              lobbyId: lobby.lobbyId,
+              chess: chessView(lobby.chess, lobby.lobbyId),
+            });
+          }
+          return;
         }
 
         case 'game_lobby_delete': {

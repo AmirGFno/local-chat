@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app/app_controller.dart';
+import '../games/chess/chess_screen.dart';
 import '../i18n/strings.dart';
 import '../models/game_lobby.dart';
 import '../services/game_lobby_controller.dart';
@@ -15,15 +16,22 @@ import '../widgets/app_background.dart';
 /// [kBundledGames] and a screen of its own.
 Future<void> showGamesSheet(
   BuildContext context, {
+  required AppController app,
   required GameLobbyController controller,
   required String roomName,
+  required String roomId,
 }) {
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (ctx) => GamesSheet(controller: controller, roomName: roomName),
+    builder: (ctx) => GamesSheet(
+      app: app,
+      controller: controller,
+      roomName: roomName,
+      roomId: roomId,
+    ),
   );
 }
 
@@ -36,10 +44,18 @@ int gamesGridColumns(double width) {
 }
 
 class GamesSheet extends StatelessWidget {
-  const GamesSheet({super.key, required this.controller, required this.roomName});
+  const GamesSheet({
+    super.key,
+    required this.app,
+    required this.controller,
+    required this.roomName,
+    required this.roomId,
+  });
 
+  final AppController app;
   final GameLobbyController controller;
   final String roomName;
+  final String roomId;
 
   @override
   Widget build(BuildContext context) {
@@ -100,6 +116,36 @@ class GamesSheet extends StatelessWidget {
                   );
                 },
               ),
+              if (kBundledGames.isNotEmpty)
+                LayoutBuilder(
+                  builder: (ctx, constraints) {
+                    final columns = gamesGridColumns(constraints.maxWidth);
+                    const gap = 8.0;
+                    final width =
+                        (constraints.maxWidth - gap * (columns - 1)) / columns;
+                    return Wrap(
+                      spacing: gap,
+                      runSpacing: gap,
+                      children: [
+                        for (final game in kBundledGames)
+                          SizedBox(
+                            width: width,
+                            height: 96,
+                            child: _GameCell(
+                              game: game,
+                              palette: p,
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                if (game.id == 'chess') {
+                                  showChessScreen(context, app: app, roomId: roomId);
+                                }
+                              },
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
               if (kBundledGames.isEmpty) _EmptyBlock(
                 palette: p,
                 icon: Icons.videogame_asset_off_outlined,
@@ -140,14 +186,18 @@ class GamesSheet extends StatelessWidget {
 }
 
 class _GameCell extends StatelessWidget {
-  const _GameCell({required this.game, required this.palette});
+  const _GameCell({required this.game, required this.palette, this.onTap});
 
   final GameInfo game;
   final Palette palette;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Panel(
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: Panel(
       padding: const EdgeInsets.all(8),
       radius: 16,
       child: Column(
@@ -156,13 +206,14 @@ class _GameCell extends StatelessWidget {
           Icon(game.icon, color: palette.accent, size: 28),
           const SizedBox(height: 6),
           Text(
-            game.name,
+            game.id == 'chess' ? S.t('chessTitle') : game.name,
             maxLines: 2,
             textAlign: TextAlign.center,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: palette.text, fontSize: 12),
           ),
         ],
+      ),
       ),
     );
   }
@@ -262,6 +313,17 @@ class _LobbyTile extends StatelessWidget {
             spacing: 6,
             alignment: WrapAlignment.end,
             children: [
+              if (lobby.gameId == 'chess')
+                TextButton(
+                  onPressed: () => showChessScreen(
+                    context,
+                    app: controller.app,
+                    roomId: lobby.roomId,
+                    lobbyId: lobby.lobbyId,
+                    spectate: seat == 'spectator',
+                  ),
+                  child: Text(S.t('chessTitle')),
+                ),
               if (seat == null && lobby.joinable)
                 TextButton(
                   onPressed: () {
