@@ -974,11 +974,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _startReply(ChatItem item) {
-    final me = AppScope.read(context).ws.clientId;
     setState(() {
       _replyTo = ReplyRef(
         id: item.id,
-        senderName: item.senderId == me ? S.t('you') : item.senderName,
+        senderName: _room.isMine(item) ? S.t('you') : item.senderName,
         snippet: _snippetOf(item),
       );
     });
@@ -1006,7 +1005,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final canPreview = file != null && (_isImage(file) || _isText(file));
     // Deletion rights follow the session id, exactly as the host checks them. A
     // user code is public (anyone can show it), so it never grants rights.
-    final mine = item.senderId == _room.selfId;
+    final mine = _room.isMine(item);
     final canDeleteAll = mine || _room.canManage;
 
     final choice = await showMenu<String>(
@@ -1413,7 +1412,6 @@ class _ChatScreenState extends State<ChatScreen> {
   /// The chat itself (list, jump button and composer), split out so the desktop
   /// drop target can wrap it without changing the layout.
   Widget _bodyColumn(Palette p, List<Object> rows, AppController app) {
-    final me = app.ws.clientId;
     return Column(
       children: [
             if (_room.joined && !_room.encryptionEnabled)
@@ -1467,7 +1465,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                     index: i,
                                     child: _Bubble(
                                       item: item,
-                                      mine: item.senderId == me,
+                                      mine: _room.isMine(item),
                                       filesSaved: _room.saveFilesLocally(),
                                       palette: p,
                                       onMenu: (pos) => _showMenu(item, pos),
@@ -2193,22 +2191,43 @@ class _Bubble extends StatelessWidget {
             children: [
               Row(
                 mainAxisSize: MainAxisSize.min,
-              children: [
-                // Identity: a bundled avatar when the sender chose one, or a
-                // circle of the sender's stable identity colour.
-                if (!mine && item.avatarId != null) ...[
-                  IdentityAvatar(
-                    avatarId: item.avatarId,
-                    colorIndex: item.colorIndex,
-                    size: 18,
-                    name: item.senderName,
-                  ),
-                  const SizedBox(width: 4),
-                ],
-                Text(
-                  mine ? S.t('you') : item.senderName,
-                  style: TextStyle(color: p.accent, fontWeight: FontWeight.bold, fontSize: 12),
+                children: [
+                // The sender's picture sits *next to* the name, for every
+                // message: a bundled avatar when the sender chose one, or a
+                // circle of the sender's stable identity colour. It never
+                // stands in for the name, and it is never used to work out who
+                // wrote a message (only the user code is).
+                IdentityAvatar(
+                  avatarId: item.avatarId,
+                  colorIndex: item.colorIndex,
+                  size: 18,
+                  name: item.senderName,
                 ),
+                const SizedBox(width: 4),
+                // The name is always visible, on your own messages too; a
+                // small tag says which of them are yours.
+                Flexible(
+                  child: Text(
+                    item.senderName.isEmpty ? (mine ? S.t('you') : '…') : item.senderName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.accent, fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
+                ),
+                if (mine) ...[
+                  const SizedBox(width: 4),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 0.5),
+                    decoration: BoxDecoration(
+                      color: p.accent.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      S.t('you'),
+                      style: TextStyle(color: p.accent, fontSize: 9.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
                 // The owner and a guest get two different badges.
                 if (item.senderOwner) ...[
                   const SizedBox(width: 4),

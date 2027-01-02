@@ -119,13 +119,18 @@ class S {
     'useSuggestedPort': {'fa': 'استفاده از پورت ۸۰۸۰', 'en': 'Use port 8080'},
     'resetAndRetry': {'fa': 'بازنشانی آدرس و تلاش مجدد', 'en': 'Reset address & retry'},
     'resetAddressDone': {'fa': 'آدرس به پیش‌فرض برگردانده شد.', 'en': 'Address reset to default.'},
+    // "device", not "phone": the same button exists on Windows.
     'hostOnPhone': {
-      'fa': 'این گوشی را میزبان گفتگو کن',
-      'en': 'Host the chat on this phone',
+      'fa': 'گفتگو را روی این دستگاه میزبانی کن',
+      'en': 'Host the chat on this device',
     },
     'hostOnPhoneHint': {
       'fa': 'دستگاه‌های دیگر در همان Wi-Fi با آدرس زیر وصل می‌شوند.',
       'en': 'Other devices on the same Wi-Fi connect to the address below.',
+    },
+    'hostOnDeviceRunning': {
+      'fa': 'این دستگاه میزبان است؛ دستگاه‌های دیگر با آدرس زیر وصل می‌شوند.',
+      'en': 'This device is the host; other devices connect to the address below.',
     },
     'hostRunning': {
       'fa': 'در حال اجرا · پورت {port}',
