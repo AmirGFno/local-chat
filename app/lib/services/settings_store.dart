@@ -77,7 +77,7 @@ class SettingsStore {
     await prefs.setString(_themeKey, theme);
   }
 
-  /// Android only: whether this phone runs the chat host. Default: off.
+  /// Android only: whether this device runs the chat host. Default: off.
   static const _userCodeKey = 'userCode';
   static final RegExp _userCodeRe = RegExp(r'^U-[A-Za-z0-9]{6,16}$');
   static const _codeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

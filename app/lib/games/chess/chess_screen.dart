@@ -2,13 +2,16 @@
 // clocks, the move list, the menu, the table list of the room, the seats, the
 // watchers and the rematch — no other screen is opened while playing.
 //
-// Two layouts share one controller:
-//  * [_ChessPhoneLayout] for Android: the board fills the width, the clocks sit
-//    above and below it, and the menu, the move list and the tables open as
-//    sheets from the bottom edge.
-//  * [_ChessDesktopLayout] for Windows: the board on the left and a side panel
-//    with the clocks, the move list, the actions and the tables always visible,
-//    with the mouse and the keyboard in mind (hover, right-click, arrows, F).
+// Two builds ship from this one controller, each tuned for its platform:
+//  * the Android build (`_androidLayout`): the board fills the width, a seat
+//    strip sits above and below it, the menus open as sheets from the bottom
+//    edge, and every move answers with a short haptic tap (a firmer one for a
+//    capture or a check) — no keyboard, no pointer, thumb-sized targets.
+//  * the Windows build (`_windowsLayout`): the board on the left and a side
+//    panel with the clocks, the moves, the actions and the tables that stays
+//    visible, can be dragged wider or narrower, and is driven by the mouse and
+//    the keyboard (F flip, M moves, H hint, N new game, R resign, U take back,
+//    C copy, Esc leave); right-click on the board opens the menu.
 
 import 'dart:io' show Platform;
 import 'dart:ui' show FontFeature;
@@ -74,6 +77,20 @@ class _ChessScreenState extends State<ChessScreen> {
   ChessMove? _hint;
   bool _showMoves = false;
 
+  /// The build this screen is running in: the thumb-driven Android one, or the
+  /// pointer-and-keyboard Windows one.
+  late final bool _android = Platform.isAndroid || Platform.isIOS;
+  bool get _windows => !_android;
+
+  /// How wide the side panel of the Windows build is, draggable by its edge.
+  double _panelWidth = 360;
+
+  /// Which of the two panels the Windows side bar shows: the moves, or the
+  /// tables of the room.
+  bool _panelTables = false;
+
+  late final FocusNode _keys = FocusNode(debugLabel: 'chess-keys');
+
   @override
   void initState() {
     super.initState();
@@ -89,13 +106,16 @@ class _ChessScreenState extends State<ChessScreen> {
 
   @override
   void dispose() {
+    _keys.dispose();
     _game.dispose();
     _tables?.dispose();
     super.dispose();
   }
 
+  /// Whether the Windows build shows its side bar. The Android build never
+  /// does: it is the thumb layout on every phone and tablet.
   bool get _wide {
-    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) return true;
+    if (_android) return false;
     return MediaQuery.sizeOf(context).width >= 780;
   }
 
@@ -283,11 +303,9 @@ class _ChessScreenState extends State<ChessScreen> {
     if (!mounted || choice == null) return;
     switch (choice) {
       case 'flip':
-        setState(() => _game.myColor = _game.myColor.other);
-        if (_game.mode == ChessMode.vsComputer) {
-          // Flipping the view of your own game would let you move for the
-          // opponent, so it only changes the view.
-        }
+        // In a game against the computer this only turns the board round: the
+        // seats stay as they are.
+        _flip();
       case 'board':
         await _pickBoard();
       case 'difficulty':
@@ -401,6 +419,61 @@ class _ChessScreenState extends State<ChessScreen> {
     _game.leaveTable();
   }
 
+  /// Turns the board round for the person holding the device.
+  void _flip() => setState(() => _game.myColor = _game.myColor.other);
+
+  /// The keyboard of the Windows build. Every shortcut works while the board
+  /// has the focus; a sheet or a dialog that takes the focus keeps its keys.
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      _game.abort();
+      Navigator.of(context).maybePop();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyF) {
+      _flip();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyM) {
+      setState(() {
+        if (_tables != null) {
+          _panelTables = !_panelTables;
+        } else {
+          _showMoves = !_showMoves;
+        }
+      });
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyN) {
+      _leaveToStart();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyC) {
+      Clipboard.setData(ClipboardData(text: _game.pgn()));
+      _snack(S.t('chessMovesCopied'));
+      return KeyEventResult.handled;
+    }
+    if (_game.mode == ChessMode.idle) return KeyEventResult.ignored;
+    if (key == LogicalKeyboardKey.keyH) {
+      final move = _game.hint();
+      if (move != null) setState(() => _hint = move);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyR &&
+        _game.result == null &&
+        _game.mode != ChessMode.spectate) {
+      _confirmResign();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyU && _game.mode == ChessMode.vsComputer) {
+      if (!_game.undo()) _snack(S.t('chessLocalNoUndo'));
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   // --------------------------------------------------------------- build
 
   @override
@@ -409,9 +482,8 @@ class _ChessScreenState extends State<ChessScreen> {
     return ListenableBuilder(
       listenable: Listenable.merge([_game, if (_tables != null) _tables!]),
       builder: (context, _) {
-        final content = _wide
-            ? _desktopLayout(p)
-            : _phoneLayout(p);
+        final content = _wide ? _windowsLayout(p) : _androidLayout(p);
+        final body = AppBackground(child: SafeArea(child: content));
         return Scaffold(
           appBar: AppBar(
             flexibleSpace: GlassBar(palette: p),
@@ -451,15 +523,17 @@ class _ChessScreenState extends State<ChessScreen> {
               ),
             ],
           ),
-          body: AppBackground(child: SafeArea(child: content)),
+          body: _windows
+              ? Focus(autofocus: true, focusNode: _keys, onKeyEvent: _onKey, child: body)
+              : body,
         );
       },
     );
   }
 
-  // ---------------------------------------------------------- phone layout
+  // ------------------------------------------- the Android build (thumbs)
 
-  Widget _phoneLayout(Palette p) {
+  Widget _androidLayout(Palette p) {
     if (_game.mode == ChessMode.idle) return _startScreen(p, compact: true);
     return Column(
       children: [
@@ -503,9 +577,9 @@ class _ChessScreenState extends State<ChessScreen> {
     );
   }
 
-  // -------------------------------------------------------- desktop layout
+  // ------------------------------ the Windows build (mouse and keyboard)
 
-  Widget _desktopLayout(Palette p) {
+  Widget _windowsLayout(Palette p) {
     if (_game.mode == ChessMode.idle) return _startScreen(p, compact: false);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -546,9 +620,24 @@ class _ChessScreenState extends State<ChessScreen> {
             ),
           ),
         ),
-        Container(width: 1, color: p.border),
+        // The edge of the panel: drag it to give the board more room or the
+        // move list more, as a desktop window expects.
+        MouseRegion(
+          cursor: SystemMouseCursors.resizeLeftRight,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragUpdate: (details) => setState(() {
+              _panelWidth = (_panelWidth - details.delta.dx).clamp(300.0, 560.0);
+            }),
+            child: Container(
+              width: 9,
+              alignment: Alignment.center,
+              child: Container(width: 1, color: p.border),
+            ),
+          ),
+        ),
         SizedBox(
-          width: 360,
+          width: _panelWidth,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
             child: Column(
@@ -558,11 +647,13 @@ class _ChessScreenState extends State<ChessScreen> {
                 const SizedBox(height: 6),
                 _actionBar(p, compact: false),
                 const SizedBox(height: 10),
-                Expanded(child: _movesPanel(p, compact: false, fill: true)),
-                if (_tables != null) ...[
-                  const SizedBox(height: 8),
-                  Expanded(child: _tablesPanel(p, compact: false)),
-                ],
+                Expanded(
+                  child: _panelTables && _tables != null
+                      ? _tablesPanel(p, compact: false)
+                      : _movesPanel(p, compact: false, fill: true),
+                ),
+                if (_tables != null) _panelSwitch(p),
+                _shortcutHint(p),
               ],
             ),
           ),
@@ -571,10 +662,57 @@ class _ChessScreenState extends State<ChessScreen> {
     );
   }
 
+  /// Moves / tables switch of the Windows side bar.
+  Widget _panelSwitch(Palette p) {
+    Widget tab(String label, bool active, VoidCallback onTap) {
+      return Expanded(
+        child: TextButton(
+          onPressed: onTap,
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            backgroundColor: active ? p.accent.withValues(alpha: 0.16) : null,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              color: active ? p.accent : p.textMuted,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        children: [
+          tab(S.t('chessMoveList'), !_panelTables, () => setState(() => _panelTables = false)),
+          const SizedBox(width: 6),
+          tab(S.t('chessTables'), _panelTables, () => setState(() => _panelTables = true)),
+        ],
+      ),
+    );
+  }
+
+  /// The row of keys the Windows build answers to.
+  Widget _shortcutHint(Palette p) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Text(
+        S.t('chessShortcuts'),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: p.textMuted, fontSize: 10.5, height: 1.35),
+      ),
+    );
+  }
+
   // ------------------------------------------------------------- pieces
 
   Widget _board(ChessBoardTheme theme) {
-    return ChessBoardView(
+    final board = ChessBoardView(
       position: _game.position,
       theme: theme,
       flipped: _game.flipped,
@@ -583,12 +721,34 @@ class _ChessScreenState extends State<ChessScreen> {
       hintMove: _hint,
       onMove: (move) {
         setState(() => _hint = null);
-        if (!_game.play(move)) {
+        // Read the target before the move, so a capture is still visible.
+        final captured = _game.position.pieceAt(move.to) != null;
+        final played = _game.play(move);
+        if (_android) {
+          // The Android build answers every tap: a light tap for a quiet move,
+          // a firmer one for a capture or a check, a short buzz for a move the
+          // rules refuse.
+          if (!played) {
+            HapticFeedback.lightImpact();
+          } else if (captured || _game.position.isInCheck()) {
+            HapticFeedback.mediumImpact();
+          } else {
+            HapticFeedback.selectionClick();
+          }
+        }
+        if (!played) {
           _snack(_game.mode == ChessMode.online && _game.position.turn != _game.myColor
               ? S.t('chessNotYourTurn')
               : S.t('chessInvalidMove'));
         }
       },
+    );
+    if (_android) return board;
+    // The Windows build: right-click anywhere on the board opens the menu.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTap: _openMenu,
+      child: board,
     );
   }
 
@@ -659,9 +819,7 @@ class _ChessScreenState extends State<ChessScreen> {
   Widget _actionBar(Palette p, {required bool compact}) {
     final game = _game;
     final buttons = <Widget>[
-      _barButton(p, Icons.flip_camera_android_outlined, S.t('chessFlipBoard'), () {
-        setState(() => game.myColor = game.myColor.other);
-      }),
+      _barButton(p, Icons.flip_camera_android_outlined, S.t('chessFlipBoard'), _flip),
       if (game.mode == ChessMode.vsComputer)
         _barButton(
           p,

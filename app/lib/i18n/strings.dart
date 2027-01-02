@@ -677,6 +677,11 @@ class S {
     'chessNewGame': {'fa': 'بازی تازه', 'en': 'New game'},
     'chessMenu': {'fa': 'منو', 'en': 'Menu'},
     'chessMoveList': {'fa': 'حرکت‌ها', 'en': 'Moves'},
+    'chessTables': {'fa': 'میز‌ها', 'en': 'Tables'},
+    'chessShortcuts': {
+      'fa': 'کلید‌ها: F چرخش · M میز‌ها/حرکت‌ها · H راهنما · N بازی تازه · R تسلیم · U بازگردانی · C رونوشت · Esc بستن',
+      'en': 'Keys: F flip · M tables/moves · H hint · N new game · R resign · U take back · C copy · Esc close',
+    },
     'chessNoMoves': {'fa': 'هنوز حرکتی انجام نشده.', 'en': 'No moves yet.'},
     'chessCopyMoves': {'fa': 'کپی حرکت‌ها', 'en': 'Copy the moves'},
     'chessMovesCopied': {'fa': 'حرکت‌ها کپی شد.', 'en': 'Moves copied.'},
