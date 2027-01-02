@@ -163,12 +163,13 @@ void main() {
       expect(game.canMove, isFalse);
       expect(game.isOver, isTrue);
       expect(game.result, isNull);
-      // A resignation on a live board still closes it out.
+      // A resignation on a live board still closes it out: black, whose turn
+      // it is after e4, resigns, so white takes the game.
       final live = ChessGameController()..startLocal();
       live.play(move('e2', 'e4'));
       live.resign();
       expect(live.result!.reason, ChessEndReason.resignation);
-      expect(live.result!.winner, ChessColor.black);
+      expect(live.result!.winner, ChessColor.white);
       live.dispose();
       game.dispose();
     });
