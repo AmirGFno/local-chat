@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../services/ws_service.dart';
 import 'chess_ai.dart';
+import 'chess_board.dart';
 import 'chess_engine.dart';
 
 /// How a game is being played.

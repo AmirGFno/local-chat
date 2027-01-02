@@ -22,7 +22,9 @@ import '../../models/game_lobby.dart';
 import '../../services/game_lobby_controller.dart';
 import '../../theme/palette.dart';
 import '../../widgets/app_background.dart';
+import 'chess_ai.dart';
 import 'chess_board.dart';
+import 'chess_engine.dart';
 import 'chess_game.dart';
 import 'chess_pieces.dart';
 
@@ -1253,7 +1255,6 @@ class _PlayerStrip extends StatelessWidget {
     return null;
   }
 
-  String? _selfId(BuildContext context) => AppScope.of(context).ws.clientId;
 }
 
 /// One table in the room's list, with the actions this member may take.
