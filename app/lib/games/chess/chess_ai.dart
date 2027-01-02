@@ -202,13 +202,13 @@ class ChessAi {
     final maximizing = position.turn == ChessColor.white;
     _orderMoves(legal);
     var best = legal.first;
-    var bestScore = maximizing ? -1000000 : 1000000;
+    var bestScore = maximizing ? -1000000.0 : 1000000.0;
     var completedDepth = 0;
 
     // Iterative deepening: a deeper result is kept only when it finished.
     for (var depth = 1; depth <= _difficulty.depth; depth++) {
       var depthBest = best;
-      var depthScore = maximizing ? -1000000 : 1000000;
+      var depthScore = maximizing ? -1000000.0 : 1000000.0;
       for (final move in legal) {
         position.makeMove(move, annotate: false);
         final score = _search(position, depth - 1, -1000000, 1000000, !maximizing);

@@ -71,7 +71,7 @@ class ChessPiece {
   final ChessPieceType type;
 
   /// `P` for a white pawn, `p` for a black one (FEN style).
-  String get fenChar => color == white ? type.letter : type.letter.toLowerCase();
+  String get fenChar => color == ChessColor.white ? type.letter : type.letter.toLowerCase();
 
   @override
   bool operator ==(Object other) =>
@@ -375,8 +375,8 @@ class ChessPosition {
   ChessPiece? pieceAt(int square) =>
       square < 0 || square > 63 ? null : squares[square];
 
-  int get fileOf(int square) => square & 7;
-  int get rankOf(int square) => square >> 3;
+  int fileOf(int square) => square & 7;
+  int rankOf(int square) => square >> 3;
 
   /// The repetition + castling + en-passant key used for threefold detection.
   String get positionKey {
